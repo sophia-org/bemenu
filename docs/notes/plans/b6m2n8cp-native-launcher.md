@@ -404,3 +404,22 @@ The reopening, wrong-revision and startup-timeout controls still pass.
 Evidence: `~/.local/state/sophia/development-evidence/isb-client-migration-20261018/bemenu-isb-08.log`.
 This is supplied-peer CPU/transport evidence, not native presentation or
 physical acceptance. Nothing was installed.
+
+### Terminal stream state, 2026-12-18
+
+At `5949ced` the native launcher includes the SDK's stale flag and the
+connection epoch in service failures. The process still exits 1 and
+disposes its owners. A stale stream can follow revocation. The flag
+alone cannot establish why the stream ended.
+
+The executable test supplies ESTALE and EIO separately on the last
+acknowledgement after two openings. Only ESTALE reports `stale=1`.
+The previous launcher failed this check. The device-hidden
+`make check-sophia EXTRA_WARNINGS=-Werror` passed with the change.
+
+Two software KVM runs on crunch used Sophia `09a1d1e05124` and launcher
+`a08871f861d9`. Epochs 2, 4 and 6 negotiated on two outputs, one
+output and two outputs again. Run 04 reported stale streams on 2 and
+6, run 05 on all three. Both Sessions reached quiescence. See
+`~/.local/state/t331/t100-launcher-DndG8lZk/`. This checks connection
+replacement. It does not exercise launcher typing or physical outputs.
