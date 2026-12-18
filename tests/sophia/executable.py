@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Real executable over private 9P; supplied outcomes, no display/device proof."""
+import errno
 import os
 from pathlib import Path
 import socket
@@ -55,7 +56,8 @@ with tempfile.TemporaryDirectory(prefix='bemenu-executable-') as directory:
                 connection.close()
                 raise AssertionError('invalid launch descriptor reached the role socket')
 
-    for mode in ('reopen', 'image_upload', 'wrong_revision', 'startup_timeout'):
+    ack_errors = {'stale_ack': errno.ESTALE, 'failed_ack': errno.EIO}
+    for mode in ('reopen', 'image_upload', 'wrong_revision', 'startup_timeout', *ack_errors):
         path = str(Path(directory) / (mode + '.sock'))
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
             listener.bind(path)
@@ -75,7 +77,7 @@ with tempfile.TemporaryDirectory(prefix='bemenu-executable-') as directory:
                         assert child.returncode == 1 and b'status=failed' in stderr
                     else:
                         peer = Peer(socket_peer, root, wrong_revision=mode == 'wrong_revision',
-                                    upload=mode == 'image_upload')
+                                    upload=mode == 'image_upload', ack_error=ack_errors.get(mode))
                         deadline = time.monotonic() + 15
                         try:
                             while not peer.finished:
@@ -94,6 +96,12 @@ with tempfile.TemporaryDirectory(prefix='bemenu-executable-') as directory:
                         if mode == 'wrong_revision':
                             assert child.returncode == 1 and b'status=failed' in stderr
                             assert b'status=negotiated' not in stderr
+                        elif mode in ack_errors:
+                            assert child.returncode == 1 and peer.allocations == 2, stderr
+                            assert stderr.count(b'status=negotiated revision=10 epoch=11 wire=9p') == 1
+                            assert stderr.count(b'status=failed stage=service wire=9p') == 1
+                            stale = int(mode == 'stale_ack')
+                            assert f'phase=3 stale={stale} epoch=11'.encode() in stderr, stderr
                         else:
                             assert child.returncode == 0, stderr
                             assert stderr.count(b'status=negotiated revision=10 epoch=11 wire=9p') == 1

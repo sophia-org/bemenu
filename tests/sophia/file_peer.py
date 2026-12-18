@@ -57,8 +57,9 @@ def limits(root):
 
 
 class Peer:
-    def __init__(self, socket, root, wrong_revision=False, upload=False):
+    def __init__(self, socket, root, wrong_revision=False, upload=False, ack_error=None):
         self.socket = socket
+        self.ack_error = ack_error
         self.wrong_revision = wrong_revision
         self.upload = upload
         self.image_ready = self.source_received = False
@@ -306,6 +307,9 @@ class Peer:
                 assert epoch == EPOCH and self.acked <= self.sequence
                 if not self.upload and self.image_ready and self.allocations == 2 and self.acked == self.sequence:
                     self.finished = True
+                    if self.ack_error is not None:
+                        self.send(7, tag, pack('I', self.ack_error))
+                        return
             self.send(119, tag, pack('I', count))
         else:
             raise AssertionError(f'unexpected 9P request {kind}')

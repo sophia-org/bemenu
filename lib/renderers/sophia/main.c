@@ -69,8 +69,9 @@ static int serve_files(struct bm_menu *menu, const char *path)
         struct bm_sophia_files_snapshot state;
         if (!bm_sophia_files_inspect(client.files,&state)) {result = 1; break;}
         if (step < 0) {
-            fprintf(stderr,"bemenu_native status=failed stage=service wire=9p code=%d phase=%u\n",
-                    step,(unsigned)state.failed);
+            fprintf(stderr,"bemenu_native status=failed stage=service wire=9p code=%d phase=%u stale=%d epoch=%llu\n",
+                    step,(unsigned)state.failed,state.session == SOPHIA_SS_STALE,
+                    (unsigned long long)state.connection_epoch);
             result = 1; break;
         }
         if (state.native && !announced) {
