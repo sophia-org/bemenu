@@ -44,7 +44,7 @@ bemenu-renderer-sophia.so: lib/renderers/sophia/sophia.c $(SOPHIA_SOURCES) $(SOP
 check-sophia-sdk: $(SOPHIA_SDK_LIBS)
 	$(MAKE) -C $(SOPHIA_SDK) WITH_IPC=0 BUILD=$(CURDIR)/.artifacts/desktop-sdk CFLAGS='-O2 -g -fPIC' check
 
-check-sophia: sophia check-sophia-sdk .artifacts/sophia-files-test .artifacts/sophia-fonts-test .artifacts/sophia-catalog-menu-test .artifacts/sophia-raster-test
+check-sophia: sophia check-sophia-sdk .artifacts/sophia-files-test .artifacts/sophia-fonts-test .artifacts/sophia-catalog-menu-test .artifacts/sophia-raster-test .artifacts/sophia-font-gate
 	env LD_LIBRARY_PATH=$(CURDIR) .artifacts/sophia-catalog-menu-test
 	env LD_LIBRARY_PATH=$(CURDIR) .artifacts/sophia-files-test
 	python3 scripts/check-sophia-vendor.py
@@ -57,10 +57,12 @@ check-sophia: sophia check-sophia-sdk .artifacts/sophia-files-test .artifacts/so
 clean: clean-sophia
 clean-sophia:
 	$(MAKE) -C $(SOPHIA_SDK) WITH_IPC=0 BUILD=$(CURDIR)/.artifacts/desktop-sdk clean
-	rm -f bemenu-sophia bemenu-renderer-sophia.so .artifacts/sophia-files-test .artifacts/sophia-fonts-test .artifacts/sophia-catalog-menu-test .artifacts/sophia-raster-test
+	rm -f bemenu-sophia bemenu-renderer-sophia.so .artifacts/sophia-files-test .artifacts/sophia-fonts-test .artifacts/sophia-catalog-menu-test .artifacts/sophia-raster-test .artifacts/sophia-font-gate
 
 # Dedicated persistent native client. The protected launcher exposes this
 # executable, not its build directory or a sibling private shared library.
-bemenu-sophia: private override CPPFLAGS += $(SOPHIA_INCLUDES)
-bemenu-sophia: lib/renderers/sophia/main.c lib/renderers/sophia/fonts.c lib/renderers/sophia/fonts.h $(SOPHIA_FILE_ADAPTER) $(wildcard lib/renderers/sophia/files*.h) $(SOPHIA_SOURCES) $(SOPHIA_HEADERS) lib/bemenu.h lib/internal.h $(BEMENU_CORE) scripts/sophia.mk
+.artifacts/sophia-font-gate: tests/sophia/font_gate.c
+.artifacts/sophia-font-gate: private override LDFLAGS += -Wl,--wrap=bm_sophia_fonts_new
+bemenu-sophia .artifacts/sophia-font-gate: private override CPPFLAGS += $(SOPHIA_INCLUDES) -pthread
+bemenu-sophia .artifacts/sophia-font-gate: lib/renderers/sophia/main.c lib/renderers/sophia/fonts.c lib/renderers/sophia/fonts.h $(SOPHIA_FILE_ADAPTER) $(wildcard lib/renderers/sophia/files*.h) $(SOPHIA_SOURCES) $(SOPHIA_HEADERS) lib/bemenu.h lib/internal.h $(BEMENU_CORE) scripts/sophia.mk
 	$(LINK.c) $(filter %.c %.a,$^) $(SOPHIA_LIBS) -ldl -o $@

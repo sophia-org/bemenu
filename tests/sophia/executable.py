@@ -3,6 +3,7 @@
 import errno
 import os
 from pathlib import Path
+import select
 import socket
 import shutil
 import subprocess
@@ -57,28 +58,54 @@ with tempfile.TemporaryDirectory(prefix='bemenu-executable-') as directory:
                 raise AssertionError('invalid launch descriptor reached the role socket')
 
     ack_errors = {'stale_ack': errno.ESTALE, 'failed_ack': errno.EIO}
-    for mode in ('reopen', 'image_upload', 'wrong_revision', 'startup_timeout', *ack_errors):
+    font_modes = ('slow_fonts', 'font_error', 'stop_during_fonts')
+    for mode in (*font_modes, 'reopen', 'image_upload', 'wrong_revision', 'startup_timeout', *ack_errors):
+        gated = mode in font_modes
+        program = root / '.artifacts/sophia-font-gate' if gated else binary
         path = str(Path(directory) / (mode + '.sock'))
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
             listener.bind(path)
             listener.listen(1)
             listener.settimeout(15)
-            child = subprocess.Popen([binary, '--serve'], env=dict(env, SOPHIA_SHELL_9P_SOCKET=path),
-                                     stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            child = subprocess.Popen([program, '--serve'], env=dict(env, SOPHIA_SHELL_9P_SOCKET=path),
+                                     stdin=subprocess.PIPE if gated else subprocess.DEVNULL,
+                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             peer = None
             try:
+                if gated:
+                    assert select.select([child.stdout], [], [], 5)[0] and child.stdout.read(1) == b'F'
+                    assert select.select([listener], [], [], 5)[0], 'font scan blocked the connection'
                 with listener.accept()[0] as socket_peer:
                     socket_peer.settimeout(10)
-                    if mode == 'startup_timeout':
+                    if mode in ('stop_during_fonts', 'startup_timeout'):
                         size, kind, _ = unpack('IBH', exact(socket_peer, 7))
                         assert kind == 100 and exact(socket_peer, size - 7)[6:] == b'9P2000.L'
+                    if mode == 'stop_during_fonts':
+                        child.terminate()
+                        socket_peer.settimeout(2)
+                        assert socket_peer.recv(1) == b'', '9P still open while waiting for fonts'
+                        assert child.poll() is None
+                        stdout, stderr = child.communicate(b'G', timeout=5)
+                        assert child.returncode == 0 and not stdout and b'status=failed' not in stderr
+                    elif mode == 'startup_timeout':
                         # Withhold the version response; the client must end its wait.
                         stdout, stderr = child.communicate(timeout=8)
                         assert child.returncode == 1 and b'status=failed' in stderr
                     else:
                         peer = Peer(socket_peer, root, wrong_revision=mode == 'wrong_revision',
-                                    upload=mode == 'image_upload', ack_error=ack_errors.get(mode))
+                                    upload=mode in ('image_upload', 'slow_fonts'), ack_error=ack_errors.get(mode))
                         deadline = time.monotonic() + 15
+                        if gated:
+                            while not peer.image_ready or peer.acked != peer.sequence:
+                                assert time.monotonic() < deadline, 'font scan blocked negotiation'
+                                peer.step()
+                                assert not peer.allocations, 'allocated before font discovery'
+                            if mode == 'font_error':
+                                stdout, stderr = child.communicate(b'X', timeout=3)
+                                assert child.returncode == 1 and not stdout and b'stage=fonts' in stderr
+                                continue
+                            child.stdin.write(b'G')
+                            child.stdin.flush()
                         try:
                             while not peer.finished:
                                 assert time.monotonic() < deadline, '9P fixture deadline'
@@ -88,9 +115,9 @@ with tempfile.TemporaryDirectory(prefix='bemenu-executable-') as directory:
                         if mode == 'reopen':
                             assert peer.allocations == 2
                             assert peer.image_ready
-                        if mode == 'image_upload':
+                        if mode in ('image_upload', 'slow_fonts'):
                             assert peer.source_received
-                        if mode in ('reopen', 'image_upload'):
+                        if mode in ('reopen', 'image_upload', 'slow_fonts'):
                             child.terminate()
                         stdout, stderr = child.communicate(timeout=5)
                         if mode == 'wrong_revision':
@@ -113,4 +140,4 @@ with tempfile.TemporaryDirectory(prefix='bemenu-executable-') as directory:
                 if child.poll() is None:
                     child.kill()
                     child.communicate(timeout=5)
-print('bemenu_executable private_9p=pass openings=2 startup_timeout=pass ipc_linked=false native=false')
+print('bemenu_executable private_9p=pass openings=2 startup_timeout=pass font_gate=pass ipc_linked=false native=false')

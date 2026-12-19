@@ -3,7 +3,9 @@
 #include "files.h"
 #include "fonts.h"
 #include <errno.h>
+#include <fcntl.h>
 #include <poll.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -51,7 +53,16 @@ failed:
     bm_menu_free(menu); return NULL;
 }
 
-static int serve_files(struct bm_menu *menu, const char *path)
+/* System font discovery can exceed the entire launch handshake deadline. */
+static void *discover_fonts(void *writer)
+{
+    const char *const directories[] = {"/usr/share/fonts", "/usr/local/share/fonts"};
+    struct bm_sophia_fonts *fonts = bm_sophia_fonts_new(directories,2);
+    close(*(int *)writer);
+    return fonts;
+}
+
+static int serve_files(struct bm_menu *menu, const char *path, void **fonts)
 {
     struct native_client client = {0};
     uint64_t now;
@@ -59,13 +70,31 @@ static int serve_files(struct bm_menu *menu, const char *path)
         fputs("bemenu_native status=failed stage=initialize wire=9p\n",stderr);
         return 1;
     }
+    int done[2];
+    pthread_t scan;
+    if (pipe2(done,O_CLOEXEC)) goto failed;
+    /* Only the service thread handles stop signals and reads stopping. */
+    sigset_t stop_signals, saved;
+    sigemptyset(&stop_signals);
+    sigaddset(&stop_signals,SIGTERM);
+    sigaddset(&stop_signals,SIGINT);
+    int result = 0;
+    int error = pthread_sigmask(SIG_BLOCK,&stop_signals,&saved);
+    if (!error) {
+        error = pthread_create(&scan,NULL,discover_fonts,&done[1]);
+        if (pthread_sigmask(SIG_SETMASK,&saved,NULL)) result = 1;
+    }
+    if (error) {
+        close(done[0]);
+        close(done[1]);
+        goto failed;
+    }
     menu->userdata = &client;
     bool announced = false;
-    int result = 0;
     short revents = 0;
-    while (!stopping) {
+    while (!result && !stopping) {
         if (!monotonic(&now)) {result = 1; break;}
-        int step = bm_sophia_files_progress(client.files,revents,now);
+        int step = bm_sophia_files_progress(client.files,revents,now,*fonts != NULL);
         struct bm_sophia_files_snapshot state;
         if (!bm_sophia_files_inspect(client.files,&state)) {result = 1; break;}
         if (step < 0) {
@@ -79,18 +108,35 @@ static int serve_files(struct bm_menu *menu, const char *path)
                     (unsigned long long)state.connection_epoch);
             announced = true;
         }
-        struct pollfd pollers[3];
+        struct pollfd pollers[4];
         int timeout;
         if (bm_sophia_files_poll(client.files,now,&pollers[0],&timeout) < 0) {result = 1; break;}
         bm_sophia_files_relay_poll(client.files,&pollers[1]);
         bm_sophia_files_image_poll(client.files,&pollers[2]);
-        int ready = poll(pollers,3,timeout);
+        pollers[3] = (struct pollfd){done[0],POLLIN,0};
+        int ready = poll(pollers,4,timeout);
         if (ready < 0 && errno != EINTR) {result = 1; break;}
         revents = ready > 0 ? pollers[0].revents : 0;
+        if (ready > 0 && pollers[3].revents) {
+            close(done[0]);
+            done[0] = -1;
+            if (pthread_join(scan,fonts) || !*fonts) {
+                fputs("bemenu_native status=failed stage=fonts\n",stderr);
+                result = 1; break;
+            }
+        }
     }
     bm_sophia_files_dispose(client.files);
     menu->userdata = NULL;
+    if (done[0] >= 0) {
+        close(done[0]);
+        if (pthread_join(scan,fonts)) result = 1;
+    }
     return result;
+failed:
+    fputs("bemenu_native status=failed stage=fonts\n",stderr);
+    bm_sophia_files_dispose(client.files);
+    return 1;
 }
 
 int main(int argc, char **argv)
@@ -115,11 +161,9 @@ int main(int argc, char **argv)
         fputs("bemenu_native status=failed stage=authentication\n",stderr);
         return 1;
     }
-    const char *const font_directories[] = {"/usr/share/fonts", "/usr/local/share/fonts"};
-    struct bm_sophia_fonts *fonts = bm_sophia_fonts_new(font_directories,2);
-    if (!fonts) {fputs("bemenu_native status=failed stage=fonts\n",stderr); return 1;}
+    void *fonts = NULL;
     struct bm_menu *menu = native_menu();
-    int result = menu ? serve_files(menu,path) : 1;
+    int result = menu ? serve_files(menu,path,&fonts) : 1;
     if (menu) bm_menu_free(menu);
     if (!bm_sophia_fonts_free(fonts)) result = 1;
     fprintf(stderr,"bemenu_native status=stopped result=%d\n",result);

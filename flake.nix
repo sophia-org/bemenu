@@ -56,8 +56,8 @@
             name = "bemenu-sophia-check";
             nativeBuildInputs = common.nativeBuildInputs ++ [ sp.python3 sp.bubblewrap ];
             # The executable test starts bemenu-sophia, which loads fonts from
-            # the host paths /usr/share/fonts and /usr/local/share/fonts before
-            # it connects. Nix's build sandbox has no /usr, so the gate runs in
+            # /usr/share/fonts and /usr/local/share/fonts during negotiation.
+            # Nix's build sandbox has no /usr, so the gate runs in
             # a private root where a pinned font set is /usr/share/fonts.
             # The raster test initializes fontconfig's default configuration.
             FONTCONFIG_FILE = sp.makeFontsConf { fontDirectories = [ sp.dejavu_fonts ]; };

@@ -328,7 +328,7 @@ static void
 pass(struct ctx *c, unsigned count)
 {
     for (unsigned i = 0; i < count; ++i) {
-        int r = bm_sophia_files_progress(c->f, POLLIN, ++c->now);
+        int r = bm_sophia_files_progress(c->f, POLLIN, ++c->now, true);
         if (r) {
             struct bm_sophia_files_snapshot s;
             assert(bm_sophia_files_inspect(c->f, &s));
@@ -439,7 +439,7 @@ presented(struct ctx *c, uint64_t revision, uint64_t lease)
     const struct sophia_sf_record *candidate = peer_last(SOPHIA_SF_NATIVE_CANDIDATE);
     assert(candidate && candidate->value.role_candidate.content.pacing_permit == 70 + demand);
     assert(candidate->value.role_candidate.state_revision == revision);
-    assert(!bm_sophia_files_progress(c->f, POLLIN, ++c->now));
+    assert(!bm_sophia_files_progress(c->f, POLLIN, ++c->now, true));
     assert(peer_count(SOPHIA_SF_FRAME_DEMAND) == demands); /* one candidate at a time */
     outcome(candidate, 1);
     pass(c, 1);
@@ -577,8 +577,8 @@ test_lifecycle(void)
 
     /* A final session ends the adapter cleanly; the result latches. */
     peer_end(SOPHIA_SS_CLOSED);
-    assert(bm_sophia_files_progress(c.f, POLLIN, ++c.now) == SOPHIA_9P_CLOSED);
-    assert(bm_sophia_files_progress(c.f, POLLIN, ++c.now) == SOPHIA_9P_CLOSED);
+    assert(bm_sophia_files_progress(c.f, POLLIN, ++c.now, true) == SOPHIA_9P_CLOSED);
+    assert(bm_sophia_files_progress(c.f, POLLIN, ++c.now, true) == SOPHIA_9P_CLOSED);
     struct pollfd p;
     int timeout;
     assert(bm_sophia_files_poll(c.f, c.now, &p, &timeout) == SOPHIA_9P_CLOSED && p.fd == -1);
@@ -668,8 +668,8 @@ test_lost_ack(void)
     pass(&c, 1);
     assert(bm_sophia_files_inspect(c.f, &s) && s.edits == 1 && peer_count(SOPHIA_SF_NATIVE_INPUT_ACK) == 1);
     peer_outcome(peer_ticket(SOPHIA_SF_NATIVE_INPUT_ACK), SOPHIA_SS_REFUSED);
-    assert(bm_sophia_files_progress(c.f, POLLIN, ++c.now) == SOPHIA_9P_INVALID);
-    assert(bm_sophia_files_progress(c.f, POLLIN, ++c.now) == SOPHIA_9P_INVALID);
+    assert(bm_sophia_files_progress(c.f, POLLIN, ++c.now, true) == SOPHIA_9P_INVALID);
+    assert(bm_sophia_files_progress(c.f, POLLIN, ++c.now, true) == SOPHIA_9P_INVALID);
     assert(bm_sophia_files_inspect(c.f, &s) && s.failed == BM_SOPHIA_FILES_STAGE_INPUT && s.edits == 1);
     assert(peer_count(SOPHIA_SF_NATIVE_INPUT_ACK) == 1);
     stop(&c);
@@ -690,12 +690,12 @@ test_guards(void)
     c.now += 4990;
     pass(&c, 1);
     c.now += 10;
-    assert(bm_sophia_files_progress(c.f, POLLIN, c.now) == SOPHIA_9P_IO);
+    assert(bm_sophia_files_progress(c.f, POLLIN, c.now, true) == SOPHIA_9P_IO);
     assert(bm_sophia_files_inspect(c.f, &s) && s.failed == BM_SOPHIA_FILES_STAGE_TIMEOUT);
     stop(&c);
 
     start(&c);
-    assert(bm_sophia_files_progress(c.f, POLLIN, c.now - 1) == SOPHIA_9P_INVALID);
+    assert(bm_sophia_files_progress(c.f, POLLIN, c.now - 1, true) == SOPHIA_9P_INVALID);
     assert(bm_sophia_files_inspect(c.f, &s) && s.failed == BM_SOPHIA_FILES_STAGE_CLOCK);
     stop(&c);
 
@@ -705,7 +705,7 @@ test_guards(void)
     pass(&c, 2);
     allocation_result(peer_last(SOPHIA_SF_NATIVE_ALLOCATION_REQUEST)->value.native_allocation_request.request_id,
                       SCALE_GEN + 1);
-    assert(bm_sophia_files_progress(c.f, POLLIN, ++c.now) == SOPHIA_9P_INVALID);
+    assert(bm_sophia_files_progress(c.f, POLLIN, ++c.now, true) == SOPHIA_9P_INVALID);
     assert(bm_sophia_files_inspect(c.f, &s) && s.failed == BM_SOPHIA_FILES_STAGE_ALLOCATION);
     assert(!peer_count(SOPHIA_SF_RESOURCE_BEGIN));
     stop(&c);

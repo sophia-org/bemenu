@@ -50,8 +50,10 @@ void bm_sophia_files_image_poll(const struct bm_sophia_files *files, struct poll
 /* One bounded serialized pass with CLOCK_MONOTONIC milliseconds: at most 64 KiB
  * each way, 16 events and one resource or frame step of each kind. 0 while
  * live; a terminal result latches and every later call returns it. Timeouts are
- * local failure guards, never a fabricated outcome or resource release. */
-int bm_sophia_files_progress(struct bm_sophia_files *files, short revents, uint64_t now_ms);
+ * local failure guards, never a fabricated outcome or resource release.
+ * Pass fonts_ready from the first turn after font installation onward.
+ * The handshake and journal advance while the first allocation waits. */
+int bm_sophia_files_progress(struct bm_sophia_files *files, short revents, uint64_t now_ms, bool fonts_ready);
 bool bm_sophia_files_inspect(const struct bm_sophia_files *files,
                             struct bm_sophia_files_snapshot *snapshot);
 /* Ends the session locally, closes the fd and clears the catalog from the

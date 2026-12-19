@@ -265,7 +265,7 @@ bootstrap(struct bm_sophia_files *f)
 }
 
 int
-bm_sophia_files_progress(struct bm_sophia_files *f, short revents, uint64_t now_ms)
+bm_sophia_files_progress(struct bm_sophia_files *f, short revents, uint64_t now_ms, bool fonts_ready)
 {
     if (!f)
         return SOPHIA_9P_ARGUMENT;
@@ -309,7 +309,7 @@ bm_sophia_files_progress(struct bm_sophia_files *f, short revents, uint64_t now_
         if (r)
             return bm_sophia_files_fail(f, BM_SOPHIA_FILES_STAGE_NATIVE, r);
         if ((r = bm_sophia_files_events(f)) || (r = bm_sophia_files_settle(f)) ||
-            (r = bm_sophia_files_objects(f)) || (r = bm_sophia_files_schedule(f)))
+            (r = bm_sophia_files_objects(f)) || (fonts_ready && (r = bm_sophia_files_schedule(f))))
             return bm_sophia_files_fail(f, BM_SOPHIA_FILES_STAGE_NATIVE, r);
     }
     /* Consumed, fetched events are acknowledged every pass: journal progress. */
