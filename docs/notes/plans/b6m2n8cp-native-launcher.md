@@ -423,3 +423,24 @@ output and two outputs again. Run 04 reported stale streams on 2 and
 6, run 05 on all three. Both Sessions reached quiescence. See
 `~/.local/state/t331/t100-launcher-DndG8lZk/`. This checks connection
 replacement. It does not exercise launcher typing or physical outputs.
+
+### Launcher startup, 2026-12-19
+
+At `954d031` the launcher services 9P while a worker scans the system
+fonts. The first allocation waits for successful discovery. The executable
+test holds the scan through negotiation and journal acknowledgement,
+then checks image upload. It also checks discovery failure and verifies
+that shutdown closes the connection before joining a held worker.
+The device-hidden `make check-sophia EXTRA_WARNINGS=-Werror` and the Nix
+Sophia check passed.
+
+On crunch a private listener accepted four launches of `f73a3b8` in
+1,196–1,283 ms and four launches of `954d031` in 3–6 ms. The listener
+closed immediately after accept. These times say nothing about first paint.
+
+In a two-output KVM guest, delaying the first font scan by 5.4 seconds
+made `f73a3b8` miss the first connection deadline. It recovered on epoch 3.
+With the same delay `954d031` negotiated on epoch 2 while discovery was
+still pending. The unmodified build also negotiated on epoch 2.
+See `~/.local/state/t331/launcher-portal-CY5G9VyE/final-guests.log` on
+crunch. The original login lacked a font trace. Its cause remains open.
