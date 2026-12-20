@@ -62,6 +62,20 @@ static void *discover_fonts(void *writer)
     return fonts;
 }
 
+/* Session sends SIGKILL 2 s after SIGTERM and a Fontconfig scan cannot be
+ * cancelled. Wait for it only until the deadline; any error ends the wait. */
+static bool scan_finished(int done, uint64_t deadline)
+{
+    for (;;) {
+        uint64_t now;
+        if (!monotonic(&now) || now >= deadline) return false;
+        struct pollfd scan = {done,POLLIN,0};
+        int ready = poll(&scan,1,(int)(deadline - now));
+        if (ready > 0) return true;
+        if (ready == 0 || errno != EINTR) return false;
+    }
+}
+
 static int serve_files(struct bm_menu *menu, const char *path, void **fonts)
 {
     struct native_client client = {0};
@@ -126,9 +140,19 @@ static int serve_files(struct bm_menu *menu, const char *path, void **fonts)
             }
         }
     }
+    /* The budget starts before disposal, so disposal time counts against it. */
+    uint64_t deadline = 0;
+    if (monotonic(&deadline)) deadline += 1500;
     bm_sophia_files_dispose(client.files);
     menu->userdata = NULL;
     if (done[0] >= 0) {
+        if (!scan_finished(done[0],deadline)) {
+            /* shortcut: a scan already inside Fontconfig leaves its
+             * /tmp/bemenu-fonts-* directory, as SIGKILL would; create it before
+             * the scan starts if that cleanup matters. */
+            fprintf(stderr,"bemenu_native status=stopped result=%d fonts=abandoned\n",result);
+            _exit(result);
+        }
         close(done[0]);
         if (pthread_join(scan,fonts)) result = 1;
     }

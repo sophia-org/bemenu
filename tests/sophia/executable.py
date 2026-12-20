@@ -58,7 +58,7 @@ with tempfile.TemporaryDirectory(prefix='bemenu-executable-') as directory:
                 raise AssertionError('invalid launch descriptor reached the role socket')
 
     ack_errors = {'stale_ack': errno.ESTALE, 'failed_ack': errno.EIO}
-    font_modes = ('slow_fonts', 'font_error', 'stop_during_fonts')
+    font_modes = ('slow_fonts', 'font_error', 'stop_during_fonts', 'stop_with_stuck_fonts')
     for mode in (*font_modes, 'reopen', 'image_upload', 'wrong_revision', 'startup_timeout', *ack_errors):
         gated = mode in font_modes
         program = root / '.artifacts/sophia-font-gate' if gated else binary
@@ -77,7 +77,7 @@ with tempfile.TemporaryDirectory(prefix='bemenu-executable-') as directory:
                     assert select.select([listener], [], [], 5)[0], 'font scan blocked the connection'
                 with listener.accept()[0] as socket_peer:
                     socket_peer.settimeout(10)
-                    if mode in ('stop_during_fonts', 'startup_timeout'):
+                    if mode in ('stop_during_fonts', 'stop_with_stuck_fonts', 'startup_timeout'):
                         size, kind, _ = unpack('IBH', exact(socket_peer, 7))
                         assert kind == 100 and exact(socket_peer, size - 7)[6:] == b'9P2000.L'
                     if mode == 'stop_during_fonts':
@@ -87,6 +87,19 @@ with tempfile.TemporaryDirectory(prefix='bemenu-executable-') as directory:
                         assert child.poll() is None
                         stdout, stderr = child.communicate(b'G', timeout=5)
                         assert child.returncode == 0 and not stdout and b'status=failed' not in stderr
+                    elif mode == 'stop_with_stuck_fonts':
+                        # The gate is never released and stdin stays open, since EOF
+                        # would release it. Exit must come before Session's 2 s SIGKILL.
+                        assert child.poll() is None, 'exited before the stop request'
+                        started = time.monotonic()
+                        child.terminate()
+                        child.wait(timeout=5)
+                        elapsed = time.monotonic() - started
+                        # Only a scan still held by the gate waits out most of the budget.
+                        assert 1.2 < elapsed < 2, f'shutdown took {elapsed:.2f} s'
+                        stdout, stderr = child.stdout.read(), child.stderr.read()
+                        assert child.returncode == 0 and not stdout, stderr
+                        assert b'status=stopped result=0 fonts=abandoned' in stderr, stderr
                     elif mode == 'startup_timeout':
                         # Withhold the version response; the client must end its wait.
                         stdout, stderr = child.communicate(timeout=8)
