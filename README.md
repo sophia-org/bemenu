@@ -239,9 +239,11 @@ vim binding such as launching a program or pasting.
 * [GNU LGPLv3 (or any later version)](LICENSE-LIB) for library and bindings
 # Sophia fork
 
-The optional native-shell port is in progress. `make check-sophia` builds and
-tests its display-independent Cairo/Pango raster. `make sophia` builds the backend
-module, but selecting `BEMENU_BACKEND=sophia` currently refuses startup until
-protocol admission is connected. It does not display a native launcher yet.
+`make sophia` builds `bemenu-sophia`, a native launcher for Sophia. Session
+starts it with `bemenu-sophia --serve` and gives it `SOPHIA_SHELL_9P_SOCKET`;
+it stays running and speaks the 9P launcher role. `make check-sophia` builds
+and tests it without a display. The same target also builds a backend module,
+but `BEMENU_BACKEND=sophia` still refuses to start: ordinary `bemenu` and
+`bemenu-run` do not draw on Sophia through it.
 See [the native critical path](docs/notes/plans/b6m2n8cp-native-launcher.md).
 Upstream backends and their default build remain unchanged.
