@@ -41,7 +41,8 @@ struct bm_sophia_files_snapshot {
 int bm_sophia_files_new(struct bm_menu *menu, const char *endpoint, uint64_t now_ms,
                         struct bm_sophia_files **out);
 /* What to wait for before the next progress call. A pollfd with fd -1 means
- * only the timeout, which is at most 50 ms; the loop never spins on it. */
+ * only the timeout, which is at most 50 ms; the loop never spins on it. The
+ * timeout is -1 only for a closed launcher with no work or deadline pending. */
 int bm_sophia_files_poll(const struct bm_sophia_files *files, uint64_t now_ms,
                          struct pollfd *poller, int *timeout_ms);
 /* Poll alongside the role fd during authentication; fd -1 otherwise. */

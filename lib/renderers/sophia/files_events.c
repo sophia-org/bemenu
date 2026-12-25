@@ -182,12 +182,14 @@ dispatch(struct bm_sophia_files *f, const struct sophia_ns_event *e)
 int
 bm_sophia_files_events(struct bm_sophia_files *f)
 {
-    f->held = false;
+    f->held = f->drained = false;
     for (unsigned i = 0; i < BM_SOPHIA_FILES_EVENTS && !f->terminal; ++i) {
         struct sophia_ns_event e;
         int r = sophia_ns_next(&f->ns, f->now, &e);
-        if (r == SOPHIA_9P_AGAIN)
+        if (r == SOPHIA_9P_AGAIN) {
+            f->drained = true;
             return 0;
+        }
         if (r)
             return r;
         r = dispatch(f, &e);

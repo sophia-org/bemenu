@@ -57,7 +57,8 @@ static struct {
     uint8_t *uploaded;
     struct sophia_ss_image *image;
     uint64_t image_offer, ring_serial;
-    int ring_released;
+    int ring_released, timeout, request_busy, result_busy;
+    enum sophia_ss_ring_state ring_state;
 } P;
 
 static size_t
@@ -92,7 +93,8 @@ peer_reset(const struct sophia_sf_limits *limits)
     P.state = SOPHIA_SS_NEGOTIATING;
     P.final_status = SOPHIA_9P_CLOSED;
     P.next_ticket = 1;
-    P.fd = -1;
+    P.fd = P.timeout = -1;
+    P.ring_state = SOPHIA_SS_RING_READY;
     P.write_step = 7000;
     P.uploaded = malloc(PEER_UPLOAD);
     assert(P.uploaded);
@@ -100,6 +102,9 @@ peer_reset(const struct sophia_sf_limits *limits)
 void peer_ready(void) {P.ready_on_dispatch = 1;}
 void peer_end(enum sophia_ss_state state) {P.state = state;}
 void peer_busy(int submit, int reserve) {P.submit_busy = submit; P.reserve_busy = reserve;}
+void peer_timeout(int ms) {P.timeout = ms;}
+void peer_object_busy(int request, int result) {P.request_busy = request; P.result_busy = result;}
+void peer_ring(enum sophia_ss_ring_state state) {P.ring_state = state;}
 void peer_outcome(uint64_t ticket, enum sophia_ss_outcome o) {assert(ticket < 512); P.outcomes[ticket] = o;}
 int peer_fd(void) {return P.fd;}
 unsigned peer_fetches(uint16_t kind) {return kind <= 4 ? P.fetches[kind] : 0;}
@@ -213,7 +218,7 @@ sophia_ss_open_fd(struct sophia_ss *s, int fd, const struct sophia_ss_config *c,
 
 int sophia_ss_poll_fd(const struct sophia_ss *s) {(void)s; return P.fd;}
 short sophia_ss_poll_events(const struct sophia_ss *s) {(void)s; return P.state > SOPHIA_SS_READY ? 0 : POLLIN;}
-int sophia_ss_timeout(const struct sophia_ss *s, uint64_t now) {(void)s; (void)now; return -1;}
+int sophia_ss_timeout(const struct sophia_ss *s, uint64_t now) {(void)s; (void)now; return P.timeout;}
 enum sophia_ss_state sophia_ss_state(const struct sophia_ss *s) {(void)s; return P.state;}
 uint64_t sophia_ss_epoch(const struct sophia_ss *s) {(void)s; return P.state == SOPHIA_SS_READY ? P.epoch : 0;}
 
@@ -367,6 +372,8 @@ sophia_ss_object(struct sophia_ss *s, uint16_t kind, uint64_t generation, uint64
     (void)qid;
     if (P.state > SOPHIA_SS_READY)
         return P.final_status;
+    if (P.request_busy)
+        return SOPHIA_9P_BUSY;
     assert(!P.object_requested && kind >= 1 && kind <= 4);
     P.object_requested = 1;
     P.request_kind = kind;
@@ -397,6 +404,8 @@ sophia_ss_object_result(struct sophia_ss *s, const struct sophia_sf_record **out
         return P.final_status;
     if (!P.object_requested)
         return SOPHIA_9P_ARGUMENT;
+    if (P.result_busy)
+        return SOPHIA_9P_BUSY;
     P.object_requested = 0;
     const struct peer_object *o = &P.objects[P.request_kind];
     if (!o->present || object_generation(&o->record) != P.request_generation)
@@ -558,7 +567,7 @@ enum sophia_ss_ring_state sophia_ss_image_ring_state(const struct sophia_ss_imag
     (void)image;
     if (reason)
         *reason = 0;
-    return SOPHIA_SS_RING_READY;
+    return P.ring_state;
 }
 uint64_t sophia_ss_image_ring_capacity(const struct sophia_ss_image *image, uint32_t *slots)
 {

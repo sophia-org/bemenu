@@ -128,8 +128,14 @@ static int serve_files(struct bm_menu *menu, const char *path, void **fonts)
         bm_sophia_files_relay_poll(client.files,&pollers[1]);
         bm_sophia_files_image_poll(client.files,&pollers[2]);
         pollers[3] = (struct pollfd){done[0],POLLIN,0};
-        int ready = poll(pollers,4,timeout);
-        if (ready < 0 && errno != EINTR) {result = 1; break;}
+        /* The wait may have no timeout: a stop signal must not land between
+         * the check and the wait. Unblocked again after every wait, so a busy
+         * descriptor cannot hold one back. */
+        struct timespec limit = {timeout/1000,timeout%1000*1000000L};
+        if (pthread_sigmask(SIG_BLOCK,&stop_signals,NULL)) {result = 1; break;}
+        int ready = stopping ? 0 : ppoll(pollers,4,timeout < 0 ? NULL : &limit,&saved);
+        bool failed = ready < 0 && errno != EINTR;
+        if (pthread_sigmask(SIG_SETMASK,&saved,NULL) || failed) {result = 1; break;}
         revents = ready > 0 ? pollers[0].revents : 0;
         if (ready > 0 && pollers[3].revents) {
             close(done[0]);

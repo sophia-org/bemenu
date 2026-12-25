@@ -199,6 +199,8 @@ class Peer:
             return
         if self.image is not None and self.image in ready:
             packet, ancillary, flags, _ = self.image.recvmsg(201, sockets.CMSG_SPACE(16))
+            if not packet:
+                raise EOFError('executable closed its image channel')
             assert not flags
             if not self.image_ready:
                 assert not ancillary and packet == pack('IHHHHI3Q', 40, 1, 1, 1, 0, 0, EPOCH, 1, 0)

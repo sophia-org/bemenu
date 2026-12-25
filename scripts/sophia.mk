@@ -62,7 +62,7 @@ clean-sophia:
 # Dedicated persistent native client. The protected launcher exposes this
 # executable, not its build directory or a sibling private shared library.
 .artifacts/sophia-font-gate: tests/sophia/font_gate.c
-.artifacts/sophia-font-gate: private override LDFLAGS += -Wl,--wrap=bm_sophia_fonts_new
+.artifacts/sophia-font-gate: private override LDFLAGS += -Wl,--wrap=bm_sophia_fonts_new -Wl,--wrap=ppoll
 bemenu-sophia .artifacts/sophia-font-gate: private override CPPFLAGS += $(SOPHIA_INCLUDES) -pthread
 bemenu-sophia .artifacts/sophia-font-gate: lib/renderers/sophia/main.c lib/renderers/sophia/fonts.c lib/renderers/sophia/fonts.h $(SOPHIA_FILE_ADAPTER) $(wildcard lib/renderers/sophia/files*.h) $(SOPHIA_SOURCES) $(SOPHIA_HEADERS) lib/bemenu.h lib/internal.h $(BEMENU_CORE) scripts/sophia.mk
 	$(LINK.c) $(filter %.c %.a,$^) $(SOPHIA_LIBS) -ldl -o $@

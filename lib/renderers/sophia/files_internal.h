@@ -86,6 +86,8 @@ struct bm_sophia_files {
     /* An input head the SDK already applied (its revision is current) whose
      * menu edit is still waiting for ack room: never paint that revision. */
     bool held;
+    /* The last event pass emptied the journal: no head or backlog waits. */
+    bool drained;
     uint64_t demand_ticket, present_ticket, activation_ticket;
     unsigned displayed, edits;
     struct bm_sophia_files_guard guards[BM_SOPHIA_FILES_GUARD_COUNT];
