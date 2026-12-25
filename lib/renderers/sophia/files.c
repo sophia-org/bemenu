@@ -319,10 +319,33 @@ bm_sophia_files_progress(struct bm_sophia_files *f, short revents, uint64_t now_
     return guards(f);
 }
 
+/* A negative a is no deadline yet. */
 static int
 smaller(int a, uint64_t b)
 {
-    return b < (uint64_t)a ? (int)b : a;
+    int due = b < INT_MAX ? (int)b : INT_MAX;
+    return a < 0 || due < a ? due : a;
+}
+
+/* Closed launcher with nothing left for a later pass: only a descriptor or an
+ * SDK deadline can bring work. Any other state keeps the 50 ms pass, because
+ * some steps continue on the next one without a new descriptor event. */
+static bool
+quiet(const struct bm_sophia_files *f)
+{
+    if (!f->native || !f->drained || f->deferred.owed || sophia_ns_opening(&f->ns) ||
+        sophia_ss_image_ring_state(&f->image, NULL) != SOPHIA_SS_RING_READY)
+        return false;
+    for (unsigned i = 0; i < sizeof(f->announced) / sizeof(f->announced[0]); ++i)
+        if (f->announced[i].owed)
+            return false;
+    for (unsigned i = 0; i < BM_SOPHIA_FILES_VIEWS; ++i)
+        if (f->views[i].state != BM_SOPHIA_FILES_VIEW_FREE)
+            return false;
+    for (unsigned i = 0; i < BM_SOPHIA_FILES_GUARD_COUNT; ++i)
+        if (f->guards[i].active)
+            return false;
+    return true;
 }
 
 int
@@ -332,7 +355,7 @@ bm_sophia_files_poll(const struct bm_sophia_files *f, uint64_t now_ms, struct po
     if (!f || !poller || !timeout_ms)
         return SOPHIA_9P_ARGUMENT;
     *poller = (struct pollfd){-1, 0, 0};
-    *timeout_ms = 50;
+    *timeout_ms = quiet(f) ? -1 : 50;
     if (f->terminal)
         return f->terminal;
     if (f->connecting) {

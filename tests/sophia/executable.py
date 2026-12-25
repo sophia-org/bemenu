@@ -12,6 +12,30 @@ import time
 from file_peer import Peer, exact, unpack
 
 root = Path(__file__).resolve().parents[2]
+
+
+def switches(pid):
+    """Context switches of every thread of one process."""
+    return sum(int(line.split()[1]) for status in Path(f'/proc/{pid}/task').glob('*/status')
+               for line in status.read_text().splitlines() if 'ctxt_switches' in line)
+
+
+def settle(peer):
+    """Serve requests until the client has sent none for half a second."""
+    deadline = time.monotonic() + 5
+    while select.select([peer.socket, peer.image], [], [], 0.5)[0]:
+        assert time.monotonic() < deadline, 'client never became idle'
+        peer.step()
+
+
+def assert_idle(peer, child):
+    settle(peer)
+    before = switches(child.pid)
+    assert not select.select([peer.socket, peer.image], [], [], 2)[0], 'idle client sent a request'
+    # The former 50 ms wait makes about 40 here.
+    assert switches(child.pid) - before <= 2, 'closed launcher wakes without work'
+
+
 # The selected executable works without sibling libbemenu or plugin files.
 # Cairo/Pango remain system libraries; this is not a fully static binary.
 with tempfile.TemporaryDirectory(prefix='bemenu-executable-') as directory:
@@ -58,16 +82,18 @@ with tempfile.TemporaryDirectory(prefix='bemenu-executable-') as directory:
                 raise AssertionError('invalid launch descriptor reached the role socket')
 
     ack_errors = {'stale_ack': errno.ESTALE, 'failed_ack': errno.EIO}
-    font_modes = ('slow_fonts', 'font_error', 'stop_during_fonts')
-    for mode in (*font_modes, 'reopen', 'image_upload', 'wrong_revision', 'startup_timeout', *ack_errors):
-        gated = mode in font_modes
+    font_modes = ('slow_fonts', 'font_error', 'stop_during_fonts', 'stop_with_stuck_fonts')
+    for mode in (*font_modes, 'reopen', 'image_upload', 'wrong_revision', 'startup_timeout', 'idle',
+                 'stop_before_wait', *ack_errors):
+        gated = mode in (*font_modes, 'stop_before_wait')
         program = root / '.artifacts/sophia-font-gate' if gated else binary
         path = str(Path(directory) / (mode + '.sock'))
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
             listener.bind(path)
             listener.listen(1)
             listener.settimeout(15)
-            child = subprocess.Popen([program, '--serve'], env=dict(env, SOPHIA_SHELL_9P_SOCKET=path),
+            child = subprocess.Popen([program, '--serve'], env=dict(env, SOPHIA_SHELL_9P_SOCKET=path, **(
+                                         {'BM_TEST_STOP_BEFORE_WAIT': '1'} if mode == 'stop_before_wait' else {})),
                                      stdin=subprocess.PIPE if gated else subprocess.DEVNULL,
                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             peer = None
@@ -77,7 +103,7 @@ with tempfile.TemporaryDirectory(prefix='bemenu-executable-') as directory:
                     assert select.select([listener], [], [], 5)[0], 'font scan blocked the connection'
                 with listener.accept()[0] as socket_peer:
                     socket_peer.settimeout(10)
-                    if mode in ('stop_during_fonts', 'startup_timeout'):
+                    if mode in ('stop_during_fonts', 'stop_with_stuck_fonts', 'startup_timeout'):
                         size, kind, _ = unpack('IBH', exact(socket_peer, 7))
                         assert kind == 100 and exact(socket_peer, size - 7)[6:] == b'9P2000.L'
                     if mode == 'stop_during_fonts':
@@ -87,6 +113,19 @@ with tempfile.TemporaryDirectory(prefix='bemenu-executable-') as directory:
                         assert child.poll() is None
                         stdout, stderr = child.communicate(b'G', timeout=5)
                         assert child.returncode == 0 and not stdout and b'status=failed' not in stderr
+                    elif mode == 'stop_with_stuck_fonts':
+                        # The gate is never released and stdin stays open, since EOF
+                        # would release it. Exit must come before Session's 2 s SIGKILL.
+                        assert child.poll() is None, 'exited before the stop request'
+                        started = time.monotonic()
+                        child.terminate()
+                        child.wait(timeout=5)
+                        elapsed = time.monotonic() - started
+                        # Only a scan still held by the gate waits out most of the budget.
+                        assert 1.2 < elapsed < 2, f'shutdown took {elapsed:.2f} s'
+                        stdout, stderr = child.stdout.read(), child.stderr.read()
+                        assert child.returncode == 0 and not stdout, stderr
+                        assert b'status=stopped result=0 fonts=abandoned' in stderr, stderr
                     elif mode == 'startup_timeout':
                         # Withhold the version response; the client must end its wait.
                         stdout, stderr = child.communicate(timeout=8)
@@ -95,6 +134,22 @@ with tempfile.TemporaryDirectory(prefix='bemenu-executable-') as directory:
                         peer = Peer(socket_peer, root, wrong_revision=mode == 'wrong_revision',
                                     upload=mode in ('image_upload', 'slow_fonts'), ack_error=ack_errors.get(mode))
                         deadline = time.monotonic() + 15
+                        if mode == 'stop_before_wait':
+                            # The gate signals the client itself; only then can the
+                            # connection end, well before Session's 2 s SIGKILL.
+                            child.stdin.write(b'G')
+                            child.stdin.flush()
+                            try:
+                                while True:
+                                    assert time.monotonic() < deadline, 'stop request was lost'
+                                    if select.select([peer.socket, peer.image or peer.image_listener], [], [], 1)[0]:
+                                        peer.step()
+                            except (EOFError, ConnectionResetError, BrokenPipeError):
+                                pass
+                            stdout, stderr = child.communicate(timeout=2)
+                            assert child.returncode == 0 and not stdout, stderr
+                            assert b'status=stopped result=0' in stderr, stderr
+                            continue
                         if gated:
                             while not peer.image_ready or peer.acked != peer.sequence:
                                 assert time.monotonic() < deadline, 'font scan blocked negotiation'
@@ -112,6 +167,19 @@ with tempfile.TemporaryDirectory(prefix='bemenu-executable-') as directory:
                                 peer.step()
                         except (EOFError, ConnectionResetError, BrokenPipeError):
                             assert mode == 'wrong_revision'
+                        if mode == 'idle':
+                            assert_idle(peer, child)
+                            # An unlimited wait still ends for an event and for a stop.
+                            peer.opening(3)
+                            peer.events()
+                            while peer.allocations < 3:
+                                assert time.monotonic() < deadline, 'opening did not wake the client'
+                                peer.step()
+                            assert_idle(peer, child)
+                            started = time.monotonic()
+                            child.terminate()
+                            child.wait(timeout=5)
+                            assert time.monotonic() - started < 1, 'idle client was slow to stop'
                         if mode == 'reopen':
                             assert peer.allocations == 2
                             assert peer.image_ready
@@ -140,4 +208,4 @@ with tempfile.TemporaryDirectory(prefix='bemenu-executable-') as directory:
                 if child.poll() is None:
                     child.kill()
                     child.communicate(timeout=5)
-print('bemenu_executable private_9p=pass openings=2 startup_timeout=pass font_gate=pass ipc_linked=false native=false')
+print('bemenu_executable private_9p=pass openings=2 startup_timeout=pass font_gate=pass idle=pass stop_race=pass ipc_linked=false native=false')

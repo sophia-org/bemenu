@@ -9,6 +9,7 @@
 #include "renderers/sophia/files.h"
 #include "renderers/sophia/raster.h"
 #include "../../vendor/sophia-desktop-sdk/source/src/sophia_image_channel.h"
+#include "../../vendor/sophia-desktop-sdk/source/src/sophia_shell_image.h"
 
 #include <assert.h>
 #include <stdio.h>
@@ -24,6 +25,9 @@ void peer_reset(const struct sophia_sf_limits *limits);
 void peer_ready(void);
 void peer_end(enum sophia_ss_state state);
 void peer_busy(int submit, int reserve);
+void peer_timeout(int ms);
+void peer_object_busy(int request, int result);
+void peer_ring(enum sophia_ss_ring_state state);
 void peer_outcome(uint64_t ticket, enum sophia_ss_outcome o);
 void peer_push(struct sophia_sf_record r);
 void peer_object(const struct sophia_sf_record *r);
@@ -612,6 +616,114 @@ test_catalog_deferred(void)
     stop(&c);
 }
 
+static int
+wait_ms(struct ctx *c)
+{
+    struct pollfd p;
+    int timeout;
+    assert(!bm_sophia_files_poll(c->f, c->now, &p, &timeout));
+    assert(p.fd == peer_fd() && p.events == POLLIN);
+    return timeout;
+}
+
+static void
+capped(struct ctx *c)
+{
+    int timeout = wait_ms(c);
+    assert(timeout >= 0 && timeout <= 50);
+}
+
+/* Only a closed launcher with nothing left to do waits without a deadline;
+ * every state that needs a later pass keeps the 50 ms one. */
+static void
+test_idle_wait(void)
+{
+    struct ctx c;
+    struct sophia_sf_resource_begin first;
+    start(&c);
+    pass(&c, 1);
+    assert(wait_ms(&c) == -1);
+
+    /* Two owed objects: one fetch per pass, the second without a new event. */
+    outputs_object(FACTS);
+    catalog_object(1, first_rows, 5);
+    published(SOPHIA_SF_OUTPUTS, FACTS);
+    published(SOPHIA_SF_CATALOG, 1);
+    pass(&c, 1);
+    assert(peer_fetches(SOPHIA_SF_OUTPUTS) + peer_fetches(SOPHIA_SF_CATALOG) == 1);
+    capped(&c);
+    pass(&c, 1);
+    assert(peer_fetches(SOPHIA_SF_OUTPUTS) + peer_fetches(SOPHIA_SF_CATALOG) == 2);
+    assert(wait_ms(&c) == -1);
+
+    /* More events than one pass takes: the rest must not wait for the fd. */
+    for (unsigned i = 0; i < 17; ++i)
+        published(SOPHIA_SF_CATALOG, 1);
+    pass(&c, 1);
+    capped(&c);
+    pass(&c, 1);
+    assert(wait_ms(&c) == -1);
+
+    /* The SDK's own retry deadline limits the wait; an unready ring caps it. */
+    peer_timeout(700);
+    assert(wait_ms(&c) == 700);
+    peer_timeout(-1);
+    assert(wait_ms(&c) == -1);
+    peer_ring(SOPHIA_SS_RING_ADMITTED);
+    capped(&c);
+    peer_ring(SOPHIA_SS_RING_READY);
+    assert(wait_ms(&c) == -1);
+
+    /* A fetch still in flight. */
+    peer_object_busy(0, 1);
+    catalog_object(2, first_rows, 5);
+    published(SOPHIA_SF_CATALOG, 2);
+    pass(&c, 1);
+    capped(&c);
+    peer_object_busy(0, 0);
+    pass(&c, 1);
+    assert(wait_ms(&c) == -1);
+    stop(&c);
+
+    /* An opening alone: no facts yet, so no view and no guard. */
+    start(&c);
+    opening(OPENING, 1);
+    pass(&c, 2);
+    assert(!peer_count(SOPHIA_SF_NATIVE_ALLOCATION_REQUEST));
+    capped(&c);
+
+    /* A catalog deferred by that opening, whose refetch finds no room. */
+    catalog_object(2, first_rows, 5);
+    published(SOPHIA_SF_CATALOG, 2);
+    pass(&c, 2);
+    peer_object_busy(1, 0);
+    closed(OPENING, 11);
+    pass(&c, 2);
+    capped(&c);
+    peer_object_busy(0, 0);
+    pass(&c, 1);
+    assert(wait_ms(&c) == -1);
+    stop(&c);
+
+    /* A view whose retirement finds no room after closing, then its release. */
+    (void)launcher(&c, &first);
+    capped(&c);
+    peer_busy(1, 0);
+    closed(OPENING, 11);
+    pass(&c, 2);
+    assert(!peer_count(SOPHIA_SF_RESOURCE_RETIRE));
+    capped(&c);
+    peer_busy(0, 0);
+    pass(&c, 1);
+    assert(peer_last(SOPHIA_SF_RESOURCE_RETIRE)->value.resource_retire.resource_id == first.resource_id);
+    capped(&c);
+    invalidated();
+    released(first.resource_id);
+    pass(&c, 1);
+    assert(wait_ms(&c) == -1);
+    stop(&c);
+}
+
 /* A permit judged expired locally allows no action: poll waits a bounded,
  * nonzero time (no spin, no demand) until the server's end re-arms demand. */
 static void
@@ -741,6 +853,7 @@ main(void)
     test_launch_descriptor();
     test_lifecycle();
     test_catalog_deferred();
+    test_idle_wait();
     test_permit_expiry();
     test_lost_ack();
     test_guards();
