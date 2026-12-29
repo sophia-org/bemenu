@@ -33,6 +33,14 @@ menu, input and CPU raster checks. The fixtures supply Session outcomes; this
 gate does not prove physical presentation. The upstream backends below are
 unchanged.
 
+The launcher test starts the real executable twice. A private peer checks
+the relay and the shell claim, refuses authentication and watches for
+a retry. On the second run it requests shutdown during authentication.
+No credentials are issued. On Darwin the service uses a pipe to wake
+`poll` on shutdown and reads fonts from `/System/Library/Fonts`. The
+Linux SDK pin still needs a Darwin peer adapter to build on a Mac.
+The Niltempus guest check supplies a separate SDK build.
+
 ### Upstream backends
 
 ```sh

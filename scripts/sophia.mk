@@ -44,12 +44,17 @@ bemenu-renderer-sophia.so: lib/renderers/sophia/sophia.c $(SOPHIA_SOURCES) $(SOP
 check-sophia-sdk: $(SOPHIA_SDK_LIBS)
 	$(MAKE) -C $(SOPHIA_SDK) WITH_IPC=0 BUILD=$(CURDIR)/.artifacts/desktop-sdk CFLAGS='-O2 -g -fPIC' check
 
-check-sophia: sophia check-sophia-sdk .artifacts/sophia-files-test .artifacts/sophia-fonts-test .artifacts/sophia-catalog-menu-test .artifacts/sophia-raster-test .artifacts/sophia-font-gate
+.artifacts/sophia-launcher-test: tests/sophia/launcher.c
+	mkdir -p .artifacts
+	$(LINK.c) $< -o $@
+
+check-sophia: sophia check-sophia-sdk .artifacts/sophia-files-test .artifacts/sophia-fonts-test .artifacts/sophia-catalog-menu-test .artifacts/sophia-raster-test .artifacts/sophia-font-gate .artifacts/sophia-launcher-test
 	env LD_LIBRARY_PATH=$(CURDIR) .artifacts/sophia-catalog-menu-test
 	env LD_LIBRARY_PATH=$(CURDIR) .artifacts/sophia-files-test
 	python3 scripts/check-sophia-vendor.py
 	python3 -B tests/sophia/vendor.py
 	python3 scripts/check-sophia-layout.py
+	.artifacts/sophia-launcher-test
 	python3 -B tests/sophia/executable.py
 	.artifacts/sophia-fonts-test
 	env -u DISPLAY -u WAYLAND_DISPLAY -u WAYLAND_SOCKET BEMENU_BACKEND=sophia BEMENU_RENDERER=$(CURDIR)/bemenu-renderer-sophia.so LD_LIBRARY_PATH=$(CURDIR) .artifacts/sophia-raster-test
@@ -57,7 +62,7 @@ check-sophia: sophia check-sophia-sdk .artifacts/sophia-files-test .artifacts/so
 clean: clean-sophia
 clean-sophia:
 	$(MAKE) -C $(SOPHIA_SDK) WITH_IPC=0 BUILD=$(CURDIR)/.artifacts/desktop-sdk clean
-	rm -f bemenu-sophia bemenu-renderer-sophia.so .artifacts/sophia-files-test .artifacts/sophia-fonts-test .artifacts/sophia-catalog-menu-test .artifacts/sophia-raster-test .artifacts/sophia-font-gate
+	rm -f bemenu-sophia bemenu-renderer-sophia.so .artifacts/sophia-files-test .artifacts/sophia-fonts-test .artifacts/sophia-catalog-menu-test .artifacts/sophia-raster-test .artifacts/sophia-font-gate .artifacts/sophia-launcher-test
 
 # Dedicated persistent native client. The protected launcher exposes this
 # executable, not its build directory or a sibling private shared library.
