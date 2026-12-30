@@ -48,10 +48,12 @@ check-sophia-sdk: $(SOPHIA_SDK_LIBS)
 	mkdir -p .artifacts
 	$(LINK.c) $< -o $@
 
-.artifacts/sophia-private-client: tests/sophia/private.c lib/renderers/sophia/files_login.c $(wildcard lib/renderers/sophia/files*.h) $(SOPHIA_SDK_LIBS)
+SOPHIA_PRIVATE_CLIENTS = .artifacts/sophia-private-client .artifacts/sophia-private-r7
+.artifacts/sophia-private-r7: private override CPPFLAGS += -DBM_SOPHIA_PRIVATE_TEST_R7
+$(SOPHIA_PRIVATE_CLIENTS): tests/sophia/private.c lib/renderers/sophia/files_login.c $(wildcard lib/renderers/sophia/files*.h) $(SOPHIA_SDK_LIBS)
 	$(LINK.c) $(filter %.c %.a,$^) -o $@
 
-check-sophia: sophia check-sophia-sdk .artifacts/sophia-files-test .artifacts/sophia-fonts-test .artifacts/sophia-catalog-menu-test .artifacts/sophia-raster-test .artifacts/sophia-font-gate .artifacts/sophia-launcher-test .artifacts/sophia-private-client
+check-sophia: sophia check-sophia-sdk .artifacts/sophia-files-test .artifacts/sophia-fonts-test .artifacts/sophia-catalog-menu-test .artifacts/sophia-raster-test .artifacts/sophia-font-gate .artifacts/sophia-launcher-test $(SOPHIA_PRIVATE_CLIENTS)
 	env LD_LIBRARY_PATH=$(CURDIR) .artifacts/sophia-catalog-menu-test
 	env LD_LIBRARY_PATH=$(CURDIR) .artifacts/sophia-files-test
 	python3 scripts/check-sophia-vendor.py
@@ -59,6 +61,7 @@ check-sophia: sophia check-sophia-sdk .artifacts/sophia-files-test .artifacts/so
 	python3 scripts/check-sophia-layout.py
 	.artifacts/sophia-launcher-test
 	env -u PROBE_ROLE_FD -u SOPHIA_LAUNCH_AUTH_FD .artifacts/sophia-private-client; test $$? = 2
+	env -u PROBE_ROLE_FD -u SOPHIA_LAUNCH_AUTH_FD .artifacts/sophia-private-r7; test $$? = 2
 	python3 -B tests/sophia/executable.py
 	.artifacts/sophia-fonts-test
 	env -u DISPLAY -u WAYLAND_DISPLAY -u WAYLAND_SOCKET BEMENU_BACKEND=sophia BEMENU_RENDERER=$(CURDIR)/bemenu-renderer-sophia.so LD_LIBRARY_PATH=$(CURDIR) .artifacts/sophia-raster-test
@@ -66,7 +69,7 @@ check-sophia: sophia check-sophia-sdk .artifacts/sophia-files-test .artifacts/so
 clean: clean-sophia
 clean-sophia:
 	$(MAKE) -C $(SOPHIA_SDK) WITH_IPC=0 BUILD=$(CURDIR)/.artifacts/desktop-sdk clean
-	rm -f bemenu-sophia bemenu-renderer-sophia.so .artifacts/sophia-files-test .artifacts/sophia-fonts-test .artifacts/sophia-catalog-menu-test .artifacts/sophia-raster-test .artifacts/sophia-font-gate .artifacts/sophia-launcher-test .artifacts/sophia-private-client
+	rm -f bemenu-sophia bemenu-renderer-sophia.so .artifacts/sophia-files-test .artifacts/sophia-fonts-test .artifacts/sophia-catalog-menu-test .artifacts/sophia-raster-test .artifacts/sophia-font-gate .artifacts/sophia-launcher-test $(SOPHIA_PRIVATE_CLIENTS)
 
 # Dedicated persistent native client. The protected launcher exposes this
 # executable, not its build directory or a sibling private shared library.

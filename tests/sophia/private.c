@@ -1,5 +1,5 @@
-/* No renderer or catalog. The parent checks the first authenticated walk
- * on the private stream, withdraws custody and stops this process. */
+/* Headless launcher. Only the parent can verify the acknowledgement
+ * or the refusal and withdraw custody before retiring this launch. */
 #include "renderers/sophia/files_internal.h"
 #include <errno.h>
 #include <stdlib.h>
@@ -27,11 +27,17 @@ static void login(struct bm_sophia_files *f, int role)
         if (f->authenticating) {
             if (bm_sophia_files_authenticate(f)) return;
         } else if (sophia_ss_dispatch(&f->ss,events,BM_SOPHIA_FILES_BYTES,f->now)) {
-            /* The fixture deliberately has no api file. Keep the launch alive
-             * for the parent's custody check, bounded if the parent exits. */
-            struct pollfd parent = {f->relay_fd,POLLIN,0};
-            (void)poll(&parent,1,5000);
             return;
+        } else if (sophia_ss_state(&f->ss) == SOPHIA_SS_READY) {
+            const struct sophia_sf_negotiated *welcome = sophia_ss_welcome(&f->ss);
+            const struct sophia_sf_limits *limits = sophia_ss_limits(&f->ss);
+            if (!welcome || welcome->selected_revision != 7 || welcome->capabilities != 0x9a0 ||
+                !limits || !limits->grant_content_epoch || !limits->max_resource_bytes ||
+                limits->grant_connection_epoch != sophia_ss_epoch(&f->ss))
+                return;
+            int ack = sophia_ss_ack(&f->ss);
+            if (ack && ack != SOPHIA_9P_BUSY)
+                return;
         }
         struct pollfd wait[2] = {{f->fd,POLLIN,0},{f->relay_fd,POLLIN,0}};
         if (sophia_9p_wants_write(&f->role)) wait[0].events |= POLLOUT;

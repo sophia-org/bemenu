@@ -7,7 +7,12 @@
 
 /* Native launcher authority plus the required owned-ring grant (r10). */
 static const struct sophia_ss_config session_config = {
+#ifdef BM_SOPHIA_PRIVATE_TEST_R7
+    /* Separate headless probe. The renderer never retries with this offer. */
+    {7, 7, 0x9a0},
+#else
     {SOPHIA_SF_REVISION_OWNED_RING, SOPHIA_SF_REVISION_OWNED_RING, 0x89a0},
+#endif
     SOPHIA_SF_LAUNCHER, 8192, 8, 65536, NULL, 0,
 };
 
