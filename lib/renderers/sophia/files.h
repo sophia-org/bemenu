@@ -3,7 +3,7 @@
 #include <poll.h>
 #include <stdbool.h>
 #include <stdint.h>
-#include "../../../vendor/sophia-desktop-sdk/source/src/sophia_shell_native_session.h"
+#include <sophia_shell_native_session.h>
 
 struct bm_menu;
 struct bm_sophia_files;
@@ -26,6 +26,7 @@ struct bm_sophia_files_snapshot {
     enum sophia_ss_state session;
     enum sophia_ns_state lifecycle;
     enum bm_sophia_files_stage failed;
+    unsigned wire_revision;
     uint64_t connection_epoch, catalog_generation, facts_generation, opening, revision;
     /* displayed: rows of the last captured view plus the filter row, as the
      * upstream menu counts them. views: resources not yet released. */
