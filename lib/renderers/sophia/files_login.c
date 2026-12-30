@@ -16,6 +16,16 @@ static const struct sophia_ss_config session_config = {
     SOPHIA_SF_LAUNCHER, 8192, 8, 65536, NULL, 0,
 };
 
+int
+bm_sophia_files_fail(struct bm_sophia_files *f, enum bm_sophia_files_stage stage, int code)
+{
+    if (!f->terminal) {
+        f->terminal = code < 0 ? code : SOPHIA_9P_INVALID;
+        f->failed = stage;
+    }
+    return f->terminal;
+}
+
 size_t
 bm_sophia_files_storage_bytes(void)
 {

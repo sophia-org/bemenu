@@ -50,8 +50,9 @@ check-sophia-sdk: $(SOPHIA_SDK_LIBS)
 
 SOPHIA_PRIVATE_CLIENTS = .artifacts/sophia-private-client .artifacts/sophia-private-r7
 .artifacts/sophia-private-r7: private override CPPFLAGS += -DBM_SOPHIA_PRIVATE_TEST_R7
-$(SOPHIA_PRIVATE_CLIENTS): tests/sophia/private.c lib/renderers/sophia/files_login.c $(wildcard lib/renderers/sophia/files*.h) $(SOPHIA_SDK_LIBS)
-	$(LINK.c) $(filter %.c %.a,$^) -o $@
+SOPHIA_PRIVATE_SOURCES = $(addprefix lib/renderers/sophia/,files_login.c files_objects.c files_allocation.c catalog.c)
+$(SOPHIA_PRIVATE_CLIENTS): tests/sophia/private.c $(SOPHIA_PRIVATE_SOURCES) $(wildcard lib/renderers/sophia/*.h) $(SOPHIA_SDK_LIBS) util.a | libbemenu.so
+	$(LINK.c) $(filter %.c %.a,$^) -L. -lbemenu -o $@
 
 check-sophia: sophia check-sophia-sdk .artifacts/sophia-files-test .artifacts/sophia-fonts-test .artifacts/sophia-catalog-menu-test .artifacts/sophia-raster-test .artifacts/sophia-font-gate .artifacts/sophia-launcher-test $(SOPHIA_PRIVATE_CLIENTS)
 	env LD_LIBRARY_PATH=$(CURDIR) .artifacts/sophia-catalog-menu-test
@@ -60,8 +61,8 @@ check-sophia: sophia check-sophia-sdk .artifacts/sophia-files-test .artifacts/so
 	python3 -B tests/sophia/vendor.py
 	python3 scripts/check-sophia-layout.py
 	.artifacts/sophia-launcher-test
-	env -u PROBE_ROLE_FD -u SOPHIA_LAUNCH_AUTH_FD .artifacts/sophia-private-client; test $$? = 2
-	env -u PROBE_ROLE_FD -u SOPHIA_LAUNCH_AUTH_FD .artifacts/sophia-private-r7; test $$? = 2
+	env -u PROBE_ROLE_FD -u SOPHIA_LAUNCH_AUTH_FD LD_LIBRARY_PATH=$(CURDIR) .artifacts/sophia-private-client; test $$? = 2
+	env -u PROBE_ROLE_FD -u SOPHIA_LAUNCH_AUTH_FD LD_LIBRARY_PATH=$(CURDIR) .artifacts/sophia-private-r7; test $$? = 2
 	python3 -B tests/sophia/executable.py
 	.artifacts/sophia-fonts-test
 	env -u DISPLAY -u WAYLAND_DISPLAY -u WAYLAND_SOCKET BEMENU_BACKEND=sophia BEMENU_RENDERER=$(CURDIR)/bemenu-renderer-sophia.so LD_LIBRARY_PATH=$(CURDIR) .artifacts/sophia-raster-test

@@ -15,16 +15,6 @@ later(uint64_t now, uint64_t delay)
     return now > UINT64_MAX - delay ? UINT64_MAX : now + delay;
 }
 
-int
-bm_sophia_files_fail(struct bm_sophia_files *f, enum bm_sophia_files_stage stage, int code)
-{
-    if (!f->terminal) {
-        f->terminal = code < 0 ? code : SOPHIA_9P_INVALID;
-        f->failed = stage;
-    }
-    return f->terminal;
-}
-
 /* Nonblocking connect to the one selected endpoint; RETRY only after its wait. */
 static int
 begin_connect(struct bm_sophia_files *f)

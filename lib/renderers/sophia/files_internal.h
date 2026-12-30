@@ -103,6 +103,9 @@ void bm_sophia_files_disconnect(struct bm_sophia_files *f);
 int bm_sophia_files_fail(struct bm_sophia_files *f, enum bm_sophia_files_stage stage, int code);
 /* Up to 16 ns events; BUSY input/action heads stay for a later pass. */
 int bm_sophia_files_events(struct bm_sophia_files *f);
+void bm_sophia_files_announce(struct bm_sophia_files *f, const struct sophia_sf_record *record);
+int bm_sophia_files_allocate(struct bm_sophia_files *f, const struct sophia_ns_obligations *o);
+bool bm_sophia_files_geometry(const struct bm_sophia_files *f, const struct sophia_sf_allocation_result *a);
 /* One object fetch step: announced, deferred-catalog refetch or result. */
 int bm_sophia_files_objects(struct bm_sophia_files *f);
 /* Tickets this client owns: a refused submission is a local failure. */
