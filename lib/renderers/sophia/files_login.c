@@ -1,0 +1,119 @@
+/* Role and launch streams. The launcher owns both until disposal. */
+#include "files_internal.h"
+#include <fcntl.h>
+#include <limits.h>
+#include <stdlib.h>
+#include <unistd.h>
+
+/* Native launcher authority plus the required owned-ring grant (r10). */
+static const struct sophia_ss_config session_config = {
+    {SOPHIA_SF_REVISION_OWNED_RING, SOPHIA_SF_REVISION_OWNED_RING, 0x89a0},
+    SOPHIA_SF_LAUNCHER, 8192, 8, 65536, NULL, 0,
+};
+
+size_t
+bm_sophia_files_storage_bytes(void)
+{
+    return sophia_ss_storage_bytes(session_config.msize, session_config.queue_bytes);
+}
+
+static int
+open_role(struct bm_sophia_files *f)
+{
+    struct sophia_ss_config config = session_config;
+    config.object_storage = f->objects;
+    config.object_capacity = SOPHIA_SF_MAX_RECORD;
+    int r = f->relay_fd >= 0 ?
+        sophia_ss_open_attached(&f->ss, &f->role, sophia_la_root(&f->auth),
+                                &config, f->storage, f->storage_bytes) :
+        sophia_ss_open_fd(&f->ss, f->fd, &config, f->storage, f->storage_bytes);
+    if (r)
+        return r;
+    f->session = true;
+    return 0;
+}
+
+int
+bm_sophia_files_start(struct bm_sophia_files *f, int role_fd)
+{
+    f->fd = role_fd;
+    if (f->fd < 0)
+        return SOPHIA_9P_IO;
+    f->connecting = false;
+    if (f->relay_fd < 0)
+        return open_role(f);
+    size_t bytes = sophia_9p_storage_bytes(session_config.msize, 8);
+    f->role_storage = malloc(bytes);
+    f->relay_storage = malloc(bytes);
+    if (!f->role_storage || !f->relay_storage)
+        return SOPHIA_9P_BUSY;
+    int r = sophia_9p_init(&f->role, f->fd, session_config.msize, 8, 32, f->role_storage, bytes);
+    if (!r)
+        r = sophia_9p_init(&f->relay, f->relay_fd, session_config.msize, 8, 32, f->relay_storage, bytes);
+    if (!r)
+        r = sophia_la_init(&f->auth, &f->role, &f->relay, "shell", "launcher", f->now);
+    f->authenticating = !r;
+    return r;
+}
+
+/* Adopt before any connection can reuse an invalid inherited descriptor. */
+int
+bm_sophia_files_inherit(const char *name, int *role_fd)
+{
+    if (!role_fd)
+        return SOPHIA_9P_ARGUMENT;
+    *role_fd = -1;
+    const char *value = getenv(name);
+    if (!value)
+        return 0;
+    if (!*value)
+        return SOPHIA_9P_ARGUMENT;
+    unsigned fd = 0;
+    for (; *value; ++value) {
+        if (*value < '0' || *value > '9' || fd > (INT_MAX - (unsigned)(*value - '0')) / 10)
+            return SOPHIA_9P_ARGUMENT;
+        fd = fd * 10 + (unsigned)(*value - '0');
+    }
+    if (fd < 3)
+        return SOPHIA_9P_ARGUMENT;
+    int flags = fcntl((int)fd, F_GETFD);
+    if (flags < 0)
+        return SOPHIA_9P_IO;
+    if (fcntl((int)fd, F_SETFD, flags | FD_CLOEXEC) < 0)
+        return SOPHIA_9P_IO;
+    *role_fd = (int)fd;
+    return 0;
+}
+
+int
+bm_sophia_files_prepare_launch(int *relay_fd)
+{
+    return bm_sophia_files_inherit("SOPHIA_LAUNCH_AUTH_FD", relay_fd);
+}
+
+int
+bm_sophia_files_authenticate(struct bm_sophia_files *f)
+{
+    int r = sophia_la_service(&f->auth, f->now, BM_SOPHIA_FILES_BYTES);
+    if (!r && sophia_la_ready(&f->auth)) {
+        r = open_role(f);
+        f->authenticating = false;
+    }
+    return r;
+}
+
+void
+bm_sophia_files_disconnect(struct bm_sophia_files *f)
+{
+    /* Local end first: queued records become DROPPED_UNSENT; no replay. */
+    if (f->session)
+        sophia_ss_close(&f->ss);
+    if (f->authenticating)
+        sophia_la_cancel(&f->auth);
+    if (f->relay_fd >= 0)
+        close(f->relay_fd);
+    free(f->role_storage);
+    free(f->relay_storage);
+    if (f->fd >= 0)
+        close(f->fd);
+}

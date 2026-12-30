@@ -41,6 +41,12 @@ No credentials are issued. On Darwin the service uses a pipe to wake
 Linux SDK pin still needs a Darwin peer adapter to build on a Mac.
 The Niltempus guest check supplies a separate SDK build.
 
+For a supervised attach, `tests/sophia/private.c` links the same
+`files_login.c` as the launcher. The test entry point requires separate
+role and relay streams. The owner checks the authenticated walk and
+terminates the client. Only the owner can report success. This check
+leaves image negotiation and presentation to the desktop tests.
+
 ### Upstream backends
 
 ```sh

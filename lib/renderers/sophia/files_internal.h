@@ -93,6 +93,13 @@ struct bm_sophia_files {
     struct bm_sophia_files_guard guards[BM_SOPHIA_FILES_GUARD_COUNT];
 };
 
+/* Session setup owns role_fd from start through disconnect. */
+size_t bm_sophia_files_storage_bytes(void);
+int bm_sophia_files_inherit(const char *name, int *role_fd);
+int bm_sophia_files_start(struct bm_sophia_files *f, int role_fd);
+int bm_sophia_files_authenticate(struct bm_sophia_files *f);
+void bm_sophia_files_disconnect(struct bm_sophia_files *f);
+
 int bm_sophia_files_fail(struct bm_sophia_files *f, enum bm_sophia_files_stage stage, int code);
 /* Up to 16 ns events; BUSY input/action heads stay for a later pass. */
 int bm_sophia_files_events(struct bm_sophia_files *f);
