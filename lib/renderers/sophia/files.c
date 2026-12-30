@@ -5,6 +5,9 @@
 #include <unistd.h>
 #include <fcntl.h>
 #include <limits.h>
+#ifdef SOPHIA_LAUNCHER_PULL
+#include <sys/mman.h>
+#endif
 
 static const struct sophia_ns_config native_config = {1, BM_SOPHIA_FILES_MARGIN_MS};
 
@@ -69,7 +72,9 @@ bm_sophia_files_new(struct bm_menu *menu, const char *endpoint, uint64_t now_ms,
         return SOPHIA_9P_BUSY;
     f->menu = menu;
     f->fd = -1;
+#ifndef SOPHIA_LAUNCHER_PULL
     f->image_dir = -1;
+#endif
     f->relay_fd = -1;
     f->connection.fd = -1;
     f->upload = f->pending = f->shown = -1;
@@ -83,6 +88,15 @@ bm_sophia_files_new(struct bm_menu *menu, const char *endpoint, uint64_t now_ms,
      * only until the next fetch, so installation copies them at once. */
     f->objects = malloc(SOPHIA_SF_MAX_RECORD);
     int r = bm_sophia_files_prepare_launch(&f->relay_fd);
+#ifdef SOPHIA_LAUNCHER_PULL
+    if (!r) {
+        int source = sophia_launcher_source(getenv("SOPHIA_PIXEL_SOURCE_FD"), f->relay_fd);
+        if (source < 0 || !(f->source = sophia_launcher_map(source)))
+            r = SOPHIA_9P_INVALID;
+        if (source >= 0)
+            close(source);
+    }
+#endif
     if (!r)
         r = f->storage && f->objects ? begin_connect(f) : SOPHIA_9P_BUSY;
     if (r) {
@@ -131,7 +145,11 @@ guards(struct bm_sophia_files *f)
     const struct bm_sophia_files_view *up = f->upload >= 0 ? &f->views[f->upload] : NULL;
     uint64_t retiring = retiring_key(f);
     uint64_t frame = f->pending >= 0 ? f->present_ticket : f->demand_ticket;
+#ifdef SOPHIA_LAUNCHER_PULL
+    bool image_ready = !f->discovering;
+#else
     bool image_ready = f->image_enabled && sophia_ip_channel(&f->image.producer) == SOPHIA_IPC_READY;
+#endif
     if (guard(f, BM_SOPHIA_FILES_GUARD_BOOT, !f->native || !image_ready, 0) ||
         guard(f, BM_SOPHIA_FILES_GUARD_OBJECT, f->fetching, f->fetch_kind ^ (f->fetch_generation << 3)) ||
         guard(f, BM_SOPHIA_FILES_GUARD_ALLOCATION, o.allocation_due_ms != 0, f->allocation_ticket) ||
@@ -155,6 +173,7 @@ bootstrap(struct bm_sophia_files *f)
         return 0;
     if (r)
         return bm_sophia_files_fail(f, BM_SOPHIA_FILES_STAGE_NATIVE, r);
+#ifndef SOPHIA_LAUNCHER_PULL
     char directory[sizeof(f->endpoint)];
     memcpy(directory, f->endpoint, sizeof(directory));
     char *slash = strrchr(directory, '/');
@@ -177,6 +196,7 @@ bootstrap(struct bm_sophia_files *f)
     if (sophia_ss_image_init(&f->image, &image) || sophia_ss_image_attach(&f->ss, &f->image))
         return bm_sophia_files_fail(f, BM_SOPHIA_FILES_STAGE_NATIVE, SOPHIA_9P_INVALID);
     f->image_enabled = true;
+#endif
     f->native = true;
     return 0;
 }
@@ -209,6 +229,14 @@ bm_sophia_files_progress(struct bm_sophia_files *f, short revents, uint64_t now_
                                     BM_SOPHIA_FILES_STAGE_NEGOTIATE, r);
     if ((r = bootstrap(f)))
         return r;
+#ifdef SOPHIA_LAUNCHER_PULL
+    if (f->pull.topology) {
+        r = sophia_launcher_ready(&f->ns);
+        if (r && r != SOPHIA_9P_BUSY)
+            return bm_sophia_files_fail(f, BM_SOPHIA_FILES_STAGE_UPLOAD, r);
+        f->discovering = r == SOPHIA_9P_BUSY;
+    }
+#else
     if (f->image_enabled) {
         struct pollfd image;
         bm_sophia_files_image_poll(f, &image);
@@ -217,6 +245,7 @@ bm_sophia_files_progress(struct bm_sophia_files *f, short revents, uint64_t now_
         if (f->image.started && sophia_ip_path(&f->image.producer) == SOPHIA_IPP_ERROR)
             return bm_sophia_files_fail(f, BM_SOPHIA_FILES_STAGE_UPLOAD, SOPHIA_9P_IO);
     }
+#endif
     if (f->native) {
         r = sophia_ns_service(&f->ns, now_ms);
         if (r)
@@ -247,7 +276,11 @@ static bool
 quiet(const struct bm_sophia_files *f)
 {
     if (!f->native || !f->drained || f->deferred.owed || sophia_ns_opening(&f->ns) ||
+#ifdef SOPHIA_LAUNCHER_PULL
+        f->discovering)
+#else
         sophia_ss_image_ring_state(&f->image, NULL) != SOPHIA_SS_RING_READY)
+#endif
         return false;
     for (unsigned i = 0; i < sizeof(f->announced) / sizeof(f->announced[0]); ++i)
         if (f->announced[i].owed)
@@ -294,11 +327,13 @@ bm_sophia_files_poll(const struct bm_sophia_files *f, uint64_t now_ms, struct po
     int retry = sophia_ss_timeout(&f->ss, now_ms);
     if (retry >= 0)
         *timeout_ms = smaller(*timeout_ms, (uint64_t)retry);
+#ifndef SOPHIA_LAUNCHER_PULL
     if (f->image_enabled) {
         int64_t due = sophia_ss_image_timeout(&f->image, now_ms);
         if (due >= 0)
             *timeout_ms = smaller(*timeout_ms, (uint64_t)due);
     }
+#endif
     /* Only FUTURE lifecycle deadlines wake the loop. A past advisory permit
      * bound, like any past informational deadline, allows no local action:
      * the server's own record ends it, so it must not become a zero wait. */
@@ -325,9 +360,13 @@ void
 bm_sophia_files_image_poll(const struct bm_sophia_files *f, struct pollfd *poller)
 {
     *poller = (struct pollfd){-1, 0, 0};
+#ifdef SOPHIA_LAUNCHER_PULL
+    (void)f;
+#else
     if (f && f->image_enabled && !f->terminal)
         *poller = (struct pollfd){sophia_ss_image_poll_fd(&f->image),
                                  sophia_ss_image_poll_events(&f->image), 0};
+#endif
 }
 
 void
@@ -343,7 +382,9 @@ bm_sophia_files_inspect(const struct bm_sophia_files *f, struct bm_sophia_files_
 {
     if (!f || !out)
         return false;
+    const struct sophia_sf_negotiated *welcome = f->native ? sophia_ss_welcome(&f->ss) : NULL;
     struct bm_sophia_files_snapshot v = {
+        .wire_revision = welcome ? welcome->selected_revision : 0,
         .connected = f->session, .ready = f->session && sophia_ss_state(&f->ss) == SOPHIA_SS_READY,
         .native = f->native, .session = f->session ? sophia_ss_state(&f->ss) : SOPHIA_SS_NEGOTIATING,
         .lifecycle = f->native ? sophia_ns_state(&f->ns) : SOPHIA_NS_LIVE, .failed = f->failed,
@@ -375,6 +416,10 @@ bm_sophia_files_dispose(struct bm_sophia_files *f)
     bm_sophia_raster_free(f->raster);
     /* No replacement of an externally modified menu; never free foreign items. */
     bm_sophia_catalog_clear(&f->model);
+#ifdef SOPHIA_LAUNCHER_PULL
+    if (f->source)
+        munmap(f->source, SOPHIA_LAUNCHER_BYTES);
+#else
     if (f->image_enabled && f->image.started) {
         unsigned cursor = 0;
         struct sophia_ss_ring_offer_info offer;
@@ -384,6 +429,7 @@ bm_sophia_files_dispose(struct bm_sophia_files *f)
     }
     if (f->image_dir >= 0)
         close(f->image_dir);
+#endif
     free(f->storage);
     free(f->objects);
     free(f);

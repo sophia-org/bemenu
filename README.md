@@ -49,6 +49,15 @@ result. Only the owner can report success. The other build uses the
 launcher's normal revision 10 offer and expects the owner to refuse it
 when the image channel is unavailable. Neither test paints a frame.
 
+For the matched Linux desktop, run
+`make check-bemenu-pull PULL_SDK=/path/to/sophia-desktop-sdk-c`
+with SDK revision `6b8e86d06bcc413481d0934f4cac3948e40c63ef`.
+The separate `bemenu-sophia-pull --serve` executable requires the protected
+launch channel and a sealed 4 MiB source via `SOPHIA_PIXEL_SOURCE_FD`.
+It offers only revision 19. The ordinary build keeps its vendored SDK.
+The pull checks cover SDK records and invalid launch inputs. A successful
+opening requires the matching Session.
+
 ### Upstream backends
 
 ```sh

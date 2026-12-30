@@ -11,7 +11,7 @@ SOPHIA_FILE_ADAPTER = $(wildcard lib/renderers/sophia/files*.c)
 SOPHIA_SOURCES = lib/renderers/sophia/view.c lib/renderers/sophia/catalog.c lib/renderers/sophia/input.c lib/renderers/sophia/raster.c $(SOPHIA_SDK_LIBS)
 SOPHIA_HEADERS = lib/renderers/sophia/view.h lib/renderers/sophia/catalog.h lib/renderers/sophia/input.h lib/renderers/sophia/raster.h lib/renderers/cairo_renderer.h $(wildcard $(SOPHIA_SDK)/src/*.h)
 SOPHIA_LIBS = $(shell $(PKG_CONFIG) --libs cairo pangocairo fontconfig) -lm
-SOPHIA_INCLUDES = $(shell $(PKG_CONFIG) --cflags cairo pangocairo fontconfig)
+SOPHIA_INCLUDES = -I$(SOPHIA_SDK)/src $(shell $(PKG_CONFIG) --cflags cairo pangocairo fontconfig)
 
 bemenu-renderer-sophia.so: private override CPPFLAGS += $(SOPHIA_INCLUDES)
 bemenu-renderer-sophia.so: lib/renderers/sophia/sophia.c $(SOPHIA_SOURCES) $(SOPHIA_HEADERS) scripts/sophia.mk VERSION .git/index util.a | libbemenu.so
@@ -51,6 +51,7 @@ check-sophia-sdk: $(SOPHIA_SDK_LIBS)
 SOPHIA_PRIVATE_CLIENTS = .artifacts/sophia-private-client .artifacts/sophia-private-r7
 .artifacts/sophia-private-r7: private override CPPFLAGS += -DBM_SOPHIA_PRIVATE_TEST_R7
 SOPHIA_PRIVATE_SOURCES = $(addprefix lib/renderers/sophia/,files_login.c files_objects.c files_allocation.c catalog.c)
+$(SOPHIA_PRIVATE_CLIENTS): private override CPPFLAGS += -I$(SOPHIA_SDK)/src
 $(SOPHIA_PRIVATE_CLIENTS): tests/sophia/private.c $(SOPHIA_PRIVATE_SOURCES) $(wildcard lib/renderers/sophia/*.h) $(SOPHIA_SDK_LIBS) util.a | libbemenu.so
 	$(LINK.c) $(filter %.c %.a,$^) -L. -lbemenu -o $@
 
@@ -70,7 +71,7 @@ check-sophia: sophia check-sophia-sdk .artifacts/sophia-files-test .artifacts/so
 clean: clean-sophia
 clean-sophia:
 	$(MAKE) -C $(SOPHIA_SDK) WITH_IPC=0 BUILD=$(CURDIR)/.artifacts/desktop-sdk clean
-	rm -f bemenu-sophia bemenu-renderer-sophia.so .artifacts/sophia-files-test .artifacts/sophia-fonts-test .artifacts/sophia-catalog-menu-test .artifacts/sophia-raster-test .artifacts/sophia-font-gate .artifacts/sophia-launcher-test $(SOPHIA_PRIVATE_CLIENTS)
+	rm -f bemenu-sophia-pull bemenu-sophia bemenu-renderer-sophia.so .artifacts/sophia-files-test .artifacts/sophia-fonts-test .artifacts/sophia-catalog-menu-test .artifacts/sophia-raster-test .artifacts/sophia-font-gate .artifacts/sophia-launcher-test $(SOPHIA_PRIVATE_CLIENTS)
 
 # Dedicated persistent native client. The protected launcher exposes this
 # executable, not its build directory or a sibling private shared library.
@@ -79,3 +80,20 @@ clean-sophia:
 bemenu-sophia .artifacts/sophia-font-gate: private override CPPFLAGS += $(SOPHIA_INCLUDES) -pthread
 bemenu-sophia .artifacts/sophia-font-gate: lib/renderers/sophia/main.c lib/renderers/sophia/fonts.c lib/renderers/sophia/fonts.h $(SOPHIA_FILE_ADAPTER) $(wildcard lib/renderers/sophia/files*.h) $(SOPHIA_SOURCES) $(SOPHIA_HEADERS) lib/bemenu.h lib/internal.h $(BEMENU_CORE) scripts/sophia.mk
 	$(LINK.c) $(filter %.c %.a,$^) $(SOPHIA_LIBS) -ldl -o $@
+
+# Explicit private build. The SDK snapshot must include the matching launcher
+# adapter; the ordinary pinned backend and its build directory stay separate.
+PULL_SDK ?= $(SOPHIA_SDK)
+PULL_LIBS = .artifacts/launcher-sdk/libsophia-desktop.a .artifacts/launcher-sdk/libsophia-9p.a
+.PHONY: launcher-sdk
+launcher-sdk:
+	$(MAKE) -C "$(PULL_SDK)" WITH_IPC=0 LAUNCHER_PULL=1 BUILD=$(CURDIR)/.artifacts/launcher-sdk $(addprefix $(CURDIR)/,$(PULL_LIBS))
+
+bemenu-sophia-pull: private override CPPFLAGS += -I$(PULL_SDK)/src $(filter-out -I$(SOPHIA_SDK)/src,$(SOPHIA_INCLUDES)) -pthread -DSOPHIA_LAUNCHER_PULL
+bemenu-sophia-pull: launcher-sdk lib/renderers/sophia/main.c lib/renderers/sophia/fonts.c $(SOPHIA_FILE_ADAPTER) $(filter %.c,$(SOPHIA_SOURCES)) $(BEMENU_CORE)
+	$(LINK.c) $(filter %.c %.a,$^) $(PULL_LIBS) $(SOPHIA_LIBS) -ldl -o $@
+
+.PHONY: check-bemenu-pull
+check-bemenu-pull: bemenu-sophia-pull
+	$(MAKE) -C "$(PULL_SDK)" WITH_IPC=0 LAUNCHER_PULL=1 BUILD=$(CURDIR)/.artifacts/launcher-sdk check-launcher-pull
+	python3 -B tests/sophia/pull.py

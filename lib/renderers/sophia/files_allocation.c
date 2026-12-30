@@ -52,6 +52,11 @@ allocation_size(const struct sophia_sf_limits *l, const struct sophia_sf_content
 int
 bm_sophia_files_allocate(struct bm_sophia_files *f, const struct sophia_ns_obligations *o)
 {
+#ifdef SOPHIA_LAUNCHER_PULL
+    /* Retain the old site until discovery and the exact loan have settled. */
+    if (f->discovering || f->upload >= 0)
+        return 0;
+#endif
     const struct sophia_sf_native_opening *open = sophia_ns_opening(&f->ns);
     if (!open || sophia_ns_allocation(&f->ns) || o->allocation_due_ms || o->awaiting_invalidation ||
         o->needs_facts || !f->outputs.facts_generation ||

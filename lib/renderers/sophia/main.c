@@ -168,7 +168,7 @@ static int serve_files(struct bm_menu *menu, const char *path, void **fonts)
             result = 1; break;
         }
         if (state.native && !announced) {
-            fprintf(stderr,"bemenu_native status=negotiated revision=10 epoch=%llu wire=9p\n",
+            fprintf(stderr,"bemenu_native status=negotiated revision=%u epoch=%llu wire=9p\n",state.wire_revision,
                     (unsigned long long)state.connection_epoch);
             announced = true;
         }

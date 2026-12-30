@@ -222,6 +222,14 @@ int sophia_ss_timeout(const struct sophia_ss *s, uint64_t now) {(void)s; (void)n
 enum sophia_ss_state sophia_ss_state(const struct sophia_ss *s) {(void)s; return P.state;}
 uint64_t sophia_ss_epoch(const struct sophia_ss *s) {(void)s; return P.state == SOPHIA_SS_READY ? P.epoch : 0;}
 
+const struct sophia_sf_negotiated *
+sophia_ss_welcome(const struct sophia_ss *s)
+{
+    (void)s;
+    static const struct sophia_sf_negotiated welcome = {.selected_revision = 10};
+    return P.state == SOPHIA_SS_READY ? &welcome : NULL;
+}
+
 const struct sophia_sf_limits *
 sophia_ss_limits(const struct sophia_ss *s)
 {

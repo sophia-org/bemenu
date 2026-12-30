@@ -10,3 +10,4 @@ result/
 /.zk/notebook.db*
 
 /bemenu-sophia
+/bemenu-sophia-pull

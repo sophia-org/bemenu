@@ -5,9 +5,11 @@
 #include <stdlib.h>
 #include <unistd.h>
 
-/* Native launcher authority plus the required owned-ring grant (r10). */
+/* Each executable offers one exact revision. */
 static const struct sophia_ss_config session_config = {
-#ifdef BM_SOPHIA_PRIVATE_TEST_R7
+#ifdef SOPHIA_LAUNCHER_PULL
+    {19, 19, SOPHIA_LAUNCHER_PULL_MASK},
+#elif defined(BM_SOPHIA_PRIVATE_TEST_R7)
     /* Separate headless probe. The renderer never retries with this offer. */
     {7, 7, 0x9a0},
 #else
@@ -55,8 +57,13 @@ bm_sophia_files_start(struct bm_sophia_files *f, int role_fd)
     if (f->fd < 0)
         return SOPHIA_9P_IO;
     f->connecting = false;
+#ifdef SOPHIA_LAUNCHER_PULL
+    if (!sophia_launcher_peers(f->fd, f->relay_fd))
+        return SOPHIA_9P_INVALID;
+#else
     if (f->relay_fd < 0)
         return open_role(f);
+#endif
     size_t bytes = sophia_9p_storage_bytes(session_config.msize, 8);
     f->role_storage = malloc(bytes);
     f->relay_storage = malloc(bytes);
@@ -103,7 +110,12 @@ bm_sophia_files_inherit(const char *name, int *role_fd)
 int
 bm_sophia_files_prepare_launch(int *relay_fd)
 {
-    return bm_sophia_files_inherit("SOPHIA_LAUNCH_AUTH_FD", relay_fd);
+    int r = bm_sophia_files_inherit("SOPHIA_LAUNCH_AUTH_FD", relay_fd);
+#ifdef SOPHIA_LAUNCHER_PULL
+    if (!r && sophia_launcher_source(getenv("SOPHIA_PIXEL_SOURCE_FD"), *relay_fd) < 0)
+        return SOPHIA_9P_ARGUMENT;
+#endif
+    return r;
 }
 
 int

@@ -1,7 +1,7 @@
 #ifndef BM_SOPHIA_CATALOG_H
 #define BM_SOPHIA_CATALOG_H
 #include "bemenu.h"
-#include "../../../vendor/sophia-desktop-sdk/source/src/sophia_shell_files_roles.h"
+#include <sophia_shell_files_roles.h>
 
 struct bm_sophia_catalog_row {
     struct bm_item *item;

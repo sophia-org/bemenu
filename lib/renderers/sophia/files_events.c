@@ -86,7 +86,7 @@ released(struct bm_sophia_files *f, const struct sophia_ns_event *e)
 {
     const struct sophia_sf_resource_released *v = &e->record->value.resource_released;
     struct bm_sophia_files_view *view = bm_sophia_files_view_find(f, v->resource_id);
-    if (e->current && view && v->resource_generation == 1) {
+    if (e->current && view && v->resource_generation == view->generation) {
         if (f->pending == view - f->views || f->upload == view - f->views)
             return bm_sophia_files_fail(f, BM_SOPHIA_FILES_STAGE_UPLOAD, SOPHIA_9P_INVALID);
         if (f->shown == view - f->views)

@@ -2,15 +2,20 @@
 #define BM_SOPHIA_FILES_INTERNAL_H
 #include "files.h"
 #include "view.h"
-#include "../../../vendor/sophia-desktop-sdk/source/src/sophia_desktop_connection.h"
+#include <sophia_desktop_connection.h>
 #include <sys/un.h>
-#include "../../../vendor/sophia-desktop-sdk/source/src/sophia_launch_auth.h"
-#include "../../../vendor/sophia-desktop-sdk/source/src/sophia_shell_image.h"
+#include <sophia_launch_auth.h>
+#ifdef SOPHIA_LAUNCHER_PULL
+#include <st1/launcher.h>
+#define BM_SOPHIA_FILES_VIEWS 2u
+#else
+#include <sophia_shell_image.h>
+#define BM_SOPHIA_FILES_VIEWS 4u
+#endif
 
 #define BM_SOPHIA_FILES_GUARD_MS UINT64_C(5000)
 #define BM_SOPHIA_FILES_BYTES 65536u
 #define BM_SOPHIA_FILES_EVENTS 16u
-#define BM_SOPHIA_FILES_VIEWS 4u
 #define BM_SOPHIA_FILES_MARGIN_MS 20u
 
 /* Local bookkeeping of one immutable upload, mirrored only from this client's
@@ -22,7 +27,7 @@ enum bm_sophia_files_view_state {
 };
 struct bm_sophia_files_view {
     enum bm_sophia_files_view_state state;
-    uint64_t id, ticket, offer;
+    uint64_t id, ticket, offer, generation;
     uint64_t opening, revision, catalog_generation, facts_generation;
     uint64_t allocation_id, allocation_generation;
     uint32_t scale_numerator, scale_denominator;
@@ -58,10 +63,17 @@ struct bm_sophia_files {
     uint64_t now, retry_at;
     struct sophia_ss ss;
     struct sophia_ns ns;
+#ifdef SOPHIA_LAUNCHER_PULL
+    struct sophia_launcher_pull pull;
+    void *source;
+    bool discovering;
+    uint64_t cancelled_opening, cancelled_ms;
+#else
     struct sophia_ss_image image;
     bool image_enabled;
     int image_dir;
     uint8_t image_formats[65536];
+#endif
     void *storage, *objects;
     size_t storage_bytes;
     /* Objects: announcements are consumed at once; one fetch at a time. */
@@ -77,7 +89,7 @@ struct bm_sophia_files {
     struct bm_sophia_raster *raster;
     uint64_t raster_id, raster_generation;
     uint32_t raster_numerator, raster_denominator;
-    /* One ring offer in flight; its slot is SDK custody until release. */
+    /* Source custody and the lifetime of a presented resource are separate. */
     struct bm_sophia_files_view views[BM_SOPHIA_FILES_VIEWS];
     int upload, pending, shown;
     uint64_t next_resource, target_generation;

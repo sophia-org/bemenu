@@ -50,6 +50,11 @@ bm_sophia_files_granted(struct bm_sophia_files *f, const struct sophia_sf_alloca
         return 0;
     if (!bm_sophia_files_geometry(f, a))
         return bm_sophia_files_fail(f, BM_SOPHIA_FILES_STAGE_ALLOCATION, SOPHIA_9P_INVALID);
+#ifdef SOPHIA_LAUNCHER_PULL
+    if (sophia_launcher_bind(&f->ns, &f->pull, f->allocation_facts))
+        return bm_sophia_files_fail(f, BM_SOPHIA_FILES_STAGE_UPLOAD, SOPHIA_9P_INVALID);
+    f->discovering = true;
+#endif
     struct bm_sophia_raster *raster = bm_sophia_raster_new(a->pixel_width, a->pixel_height,
         (double)a->scale_numerator / a->scale_denominator);
     if (!raster)
@@ -86,8 +91,7 @@ divisor(uint32_t a, uint32_t b)
 }
 
 /* Paint the current menu once through the unchanged view/raster path
- * into a free ring slot: later paints use other slots or wait, and the
- * SDK never touches an offered slot until its exact release. */
+ * and wait for exact source release before the next upload. */
 static int
 stage(struct bm_sophia_files *f, const struct sophia_ns_obligations *o)
 {
@@ -98,6 +102,13 @@ stage(struct bm_sophia_files *f, const struct sophia_ns_obligations *o)
         f->raster_id != a->allocation_id || f->raster_generation != a->allocation_generation ||
         f->model.generation != open->catalog_generation)
         return 0;
+#ifdef SOPHIA_LAUNCHER_PULL
+    /* The open menu keeps its normal poll cadence. Coalesce changes
+     * after a cancelled return, without delaying another opening. */
+    if (f->discovering ||
+        (f->cancelled_opening == open->opening && f->now - f->cancelled_ms < 500))
+        return 0;
+#else
     if (!f->image_enabled || sophia_ip_channel(&f->image.producer) != SOPHIA_IPC_READY)
         return 0;
     enum sophia_ss_ring_state ring = sophia_ss_image_ring_state(&f->image, NULL);
@@ -105,6 +116,7 @@ stage(struct bm_sophia_files *f, const struct sophia_ns_obligations *o)
         return bm_sophia_files_fail(f, BM_SOPHIA_FILES_STAGE_UPLOAD, SOPHIA_9P_IO);
     if (ring != SOPHIA_SS_RING_READY)
         return 0;
+#endif
     int slot = -1;
     unsigned live = 0;
     for (unsigned i = 0; i < BM_SOPHIA_FILES_VIEWS; ++i) {
@@ -127,6 +139,15 @@ stage(struct bm_sophia_files *f, const struct sophia_ns_obligations *o)
     if (view.stride != row || view.row_count > l->max_candidate_targets || view.row_count > SOPHIA_NS_ROWS ||
         bytes > l->max_resource_bytes)
         return bm_sophia_files_fail(f, BM_SOPHIA_FILES_STAGE_RENDER, SOPHIA_9P_INVALID);
+#ifdef SOPHIA_LAUNCHER_PULL
+    uint64_t resource = (uint64_t)slot + 1;
+    if (sophia_launcher_offer(&f->ns, f->outputs.facts_generation, f->source,
+                              view.data, bytes, resource))
+        return bm_sophia_files_fail(f, BM_SOPHIA_FILES_STAGE_UPLOAD, SOPHIA_9P_INVALID);
+    view.data = NULL;
+    uint64_t offer = f->pull.loan.frame, generation = f->pull.generations[slot];
+#else
+    uint64_t generation = 1;
     uint32_t slots = 0;
     uint64_t capacity = sophia_ss_image_ring_capacity(&f->image, &slots);
     if (!slots || bytes > capacity)
@@ -155,10 +176,11 @@ stage(struct bm_sophia_files *f, const struct sophia_ns_obligations *o)
         return 0; /* The slot stays FREE; a later pass retries. */
     if (r)
         return bm_sophia_files_fail(f, BM_SOPHIA_FILES_STAGE_UPLOAD, r);
+#endif
     f->displayed = view.row_count + 1; /* Upstream count includes the filter row. */
     uint32_t common = divisor(f->raster_numerator, f->raster_denominator);
     f->views[slot] = (struct bm_sophia_files_view){
-        BM_SOPHIA_FILES_VIEW_OFFERED, resource, 0, offer, open->opening, sophia_ns_revision(&f->ns),
+        BM_SOPHIA_FILES_VIEW_OFFERED, resource, 0, offer, generation, open->opening, sophia_ns_revision(&f->ns),
         f->model.generation, f->outputs.facts_generation, a->allocation_id, a->allocation_generation,
         f->raster_numerator / common, f->raster_denominator / common, view,
     };
@@ -167,13 +189,28 @@ stage(struct bm_sophia_files *f, const struct sophia_ns_obligations *o)
 }
 
 /* An Accepted status alone is not settlement: only the exact
- * SlotReleased makes an offer adoptable, and adoption frees the slot. */
+ * source release and a successful write make an offer adoptable. */
 static int
 upload(struct bm_sophia_files *f)
 {
     if (f->upload < 0)
         return 0;
     struct bm_sophia_files_view *v = &f->views[f->upload];
+#ifdef SOPHIA_LAUNCHER_PULL
+    int accepted;
+    int r = sophia_launcher_finish(&f->ns, &accepted);
+    if (r == SOPHIA_9P_BUSY)
+        return 0;
+    if (r)
+        return bm_sophia_files_fail(f, BM_SOPHIA_FILES_STAGE_UPLOAD, r);
+    if (!accepted) {
+        f->cancelled_opening = v->opening;
+        f->cancelled_ms = f->now;
+        v->state = BM_SOPHIA_FILES_VIEW_FREE;
+        f->upload = -1;
+        return 0;
+    }
+#else
     struct sophia_ss_ring_offer_info info;
     if (sophia_ss_image_ring_info(&f->image, v->offer, &info))
         return bm_sophia_files_fail(f, BM_SOPHIA_FILES_STAGE_UPLOAD, SOPHIA_9P_INVALID);
@@ -194,6 +231,7 @@ upload(struct bm_sophia_files *f)
         return 0;
     if (r)
         return bm_sophia_files_fail(f, BM_SOPHIA_FILES_STAGE_UPLOAD, r);
+#endif
     v->state = BM_SOPHIA_FILES_VIEW_ACCEPTED;
     f->upload = -1;
     return 0;
@@ -210,7 +248,7 @@ retire(struct bm_sophia_files *f)
             ((int)i == f->shown && sophia_ns_presented(&f->ns)) || current(f, v))
             continue;
         uint64_t ticket;
-        int r = sophia_ns_retire(&f->ns, v->id, 1, &ticket);
+        int r = sophia_ns_retire(&f->ns, v->id, v->generation, &ticket);
         if (r == SOPHIA_9P_BUSY)
             return 0;
         if (r)
@@ -258,7 +296,7 @@ frame(struct bm_sophia_files *f, const struct sophia_ns_obligations *o)
     struct sophia_ns_scene scene;
     memset(&scene, 0, sizeof(scene));
     scene.placement_count = 1;
-    scene.placements[0] = (struct sophia_sf_content_placement){v->id, 1, 0, 0, 0};
+    scene.placements[0] = (struct sophia_sf_content_placement){v->id, v->generation, 0, 0, 0};
     scene.row_count = (uint16_t)v->view.row_count;
     scene.selected = v->view.selected;
     for (unsigned i = 0; i < v->view.row_count; ++i) {
