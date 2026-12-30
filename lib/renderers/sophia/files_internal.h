@@ -67,6 +67,7 @@ struct bm_sophia_files {
     struct sophia_launcher_pull pull;
     void *source;
     bool discovering;
+    uint64_t cancelled_opening, cancelled_ms;
 #else
     struct sophia_ss_image image;
     bool image_enabled;

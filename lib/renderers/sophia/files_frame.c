@@ -210,7 +210,10 @@ stage(struct bm_sophia_files *f, const struct sophia_ns_obligations *o)
         f->model.generation != open->catalog_generation)
         return 0;
 #ifdef SOPHIA_LAUNCHER_PULL
-    if (f->discovering)
+    /* The open menu keeps its normal poll cadence. Coalesce changes
+     * after a cancelled return, without delaying another opening. */
+    if (f->discovering ||
+        (f->cancelled_opening == open->opening && f->now - f->cancelled_ms < 500))
         return 0;
 #else
     if (!f->image_enabled || sophia_ip_channel(&f->image.producer) != SOPHIA_IPC_READY)
@@ -308,6 +311,8 @@ upload(struct bm_sophia_files *f)
     if (r)
         return bm_sophia_files_fail(f, BM_SOPHIA_FILES_STAGE_UPLOAD, r);
     if (!accepted) {
+        f->cancelled_opening = v->opening;
+        f->cancelled_ms = f->now;
         v->state = BM_SOPHIA_FILES_VIEW_FREE;
         f->upload = -1;
         return 0;
